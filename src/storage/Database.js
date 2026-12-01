@@ -27,6 +27,7 @@ export class Database {
     `);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS camera_settings(guild TEXT PRIMARY KEY,channel TEXT,interval INTEGER NOT NULL DEFAULT 360);
+      CREATE TABLE IF NOT EXISTS weather_cache(key TEXT PRIMARY KEY,fetched INTEGER NOT NULL,body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS camera_status(guild TEXT,camera TEXT,state TEXT,since TEXT,checked TEXT,next_check INTEGER,reason TEXT,channel TEXT,message TEXT,dismissed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(guild,camera));
     `);
     if (
@@ -188,6 +189,16 @@ export class Database {
         'INSERT INTO deliveries VALUES(?,?,?,?) ON CONFLICT(guild,post) DO UPDATE SET sent=excluded.sent',
       )
       .run(guild, String(post), nonce, new Date().toISOString());
+  }
+  weatherCache(key) {
+    return this.db.prepare('SELECT fetched,body FROM weather_cache WHERE key=?').get(key);
+  }
+  saveWeatherCache(key, body) {
+    this.db
+      .prepare(
+        'INSERT INTO weather_cache VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET fetched=excluded.fetched,body=excluded.body',
+      )
+      .run(key, Date.now(), body);
   }
   static cameraIntervals = [15, 30, 60, 120, 180, 360, 720];
   cameraSettings(guild) {

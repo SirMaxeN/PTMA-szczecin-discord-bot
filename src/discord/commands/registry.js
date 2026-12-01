@@ -1,4 +1,5 @@
 import { SkycamCommand } from './SkycamCommand.js';
+import { SkyCommand } from './SkyCommand.js';
 import activityEn from '../../locales/activity.en.json' with { type: 'json' };
 import activityPl from '../../locales/activity.pl.json' with { type: 'json' };
 import { CommandAccess } from '../interactions/CommandAccess.js';
@@ -7,6 +8,15 @@ import { SetupCommand } from './SetupCommand.js';
 import { ForumFetchCommand } from './ForumFetchCommand.js';
 
 export const commandDefinitions = [
+  {
+    name: 'niebo',
+    description: 'Sky forecast for observing: 24 hours from sunset',
+    description_localizations: { pl: 'Prognoza do obserwacji: 24 godziny od zachodu słońca' },
+    type: 1,
+    contexts: [0],
+    integration_types: [0],
+    default_member_permissions: null,
+  },
   {
     name: 'skycam',
     description: activityEn.launchDescription,
@@ -48,7 +58,15 @@ export const commandDefinitions = [
 ];
 
 // Keep registration and dispatch together when adding a slash command.
-export function createCommandRegistry(database, monitor, discord, allowedGuild, cameraMonitor) {
+export function createCommandRegistry(
+  database,
+  monitor,
+  discord,
+  allowedGuild,
+  cameraMonitor,
+  skyForecast,
+) {
+  const sky = new SkyCommand(skyForecast, allowedGuild);
   const skycam = new SkycamCommand(discord);
   const access = new CommandAccess(database, allowedGuild);
   const views = new SetupViews(database, access);
@@ -64,6 +82,7 @@ export function createCommandRegistry(database, monitor, discord, allowedGuild, 
   );
   return {
     access,
+    publicCommands: new Map([['niebo', (interaction) => sky.execute(interaction)]]),
     publicComponents: new Map([
       ['allsky:open', (interaction) => skycam.open(interaction, allowedGuild)],
     ]),

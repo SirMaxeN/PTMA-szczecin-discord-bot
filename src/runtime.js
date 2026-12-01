@@ -7,6 +7,7 @@ import { Commands } from './discord/Commands.js';
 import { loadPrivateConfig } from './config.js';
 import { CameraCatalog } from './activity/CameraCatalog.js';
 import { CameraMonitor } from './cameras/CameraMonitor.js';
+import { SkyForecast } from './weather/SkyForecast.js';
 
 export function runtime() {
   loadPrivateConfig();
@@ -35,6 +36,14 @@ export function runtime() {
       checkUrl: process.env.ACTIVITY_CAMERA_CHECK_URL,
     }),
   );
+  const skyForecast = process.env.SKY_LATITUDE
+    ? new SkyForecast(database, {
+        latitude: Number(process.env.SKY_LATITUDE),
+        longitude: Number(process.env.SKY_LONGITUDE),
+        place: process.env.SKY_PLACE_NAME || 'wybrane miejsce',
+        cacheMinutes: Number(process.env.SKY_CACHE_MINUTES || 60),
+      })
+    : null;
   return {
     database,
     discord,
@@ -42,6 +51,13 @@ export function runtime() {
     monitor,
     threadedDelivery,
     cameraMonitor,
-    commands: new Commands(database, monitor, discord, process.env.DISCORD_GUILD_ID, cameraMonitor),
+    commands: new Commands(
+      database,
+      monitor,
+      discord,
+      process.env.DISCORD_GUILD_ID,
+      cameraMonitor,
+      skyForecast,
+    ),
   };
 }

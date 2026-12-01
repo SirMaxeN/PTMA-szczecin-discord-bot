@@ -7,8 +7,15 @@ export class Commands {
     return commandDefinitions;
   }
 
-  constructor(database, monitor, discord, allowedGuild, cameraMonitor = null) {
-    this.registry = createCommandRegistry(database, monitor, discord, allowedGuild, cameraMonitor);
+  constructor(database, monitor, discord, allowedGuild, cameraMonitor = null, skyForecast = null) {
+    this.registry = createCommandRegistry(
+      database,
+      monitor,
+      discord,
+      allowedGuild,
+      cameraMonitor,
+      skyForecast,
+    );
   }
 
   async handle(interaction) {
@@ -18,6 +25,10 @@ export class Commands {
       if (interaction.type === 3) {
         const viewer = this.registry.publicComponents.get(interaction.data?.custom_id);
         if (viewer) return viewer(interaction);
+      }
+      if (interaction.type === 2) {
+        const open = this.registry.publicCommands?.get(interaction.data?.name);
+        if (open) return open(interaction);
       }
       this.registry.access.authorize(interaction);
       let handler;

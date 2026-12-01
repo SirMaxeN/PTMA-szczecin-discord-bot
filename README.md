@@ -18,6 +18,8 @@ Bot przenosi powiadomienia o nowych wpisach z forum Asgaros na Discorda. Działa
 
 **AllSky** w `/setup` ustawia kontrolę kamery: kanał komunikatów i częstotliwość od co 15 minut do co 12 godzin, domyślnie co 6 godzin (00:00, 06:00, 12:00, 18:00). Gdy kamera nie działa, bot publikuje komunikat na wybranym kanale i sprawdza ją co 15 minut; gdy obraz wróci, usuwa komunikat. Awaria jest zgłaszana dopiero po dwóch nieudanych próbach w odstępie 30 sekund. Komunikat usunięty ręcznie nie wraca do końca danej awarii. Szczegóły w [docs/ACTIVITY.md](docs/ACTIVITY.md).
 
+`/niebo` pokazuje prywatną tabelę warunków do obserwacji na 24 godziny od obecnego lub najbliższego zachodu słońca: co godzinę chmury, odsetek modeli z opadem, seeing i ocenę 5–1 (5 doskonale, 1 beznadzieja); godziny dzienne mają ☀️ zamiast oceny. Dane to średnia ważona 12 modeli Open-Meteo (licencja CC BY 4.0, darmowa do użytku niekomercyjnego) i seeing z 7Timer!. Odpowiedzi są zapamiętywane w bazie przez `SKY_CACHE_MINUTES` (domyślnie 60, minimum 15). Jedno odświeżenie to około 5 ważonych zapytań, więc nawet minimalny czas zostaje daleko poniżej darmowego limitu 10 000 zapytań dziennie. Komenda działa dla wszystkich członków skonfigurowanego serwera.
+
 Harmonogram obejmuje godziny od i do oraz odstęp 30 minut, 1, 2 lub 4 godziny. Pierwsza i ostatnia godzina zawsze obejmują sprawdzenie. Przykład: 11:00 do 16:00 co 2 godziny oznacza 11:00, 13:00, 15:00 i 16:00. Co 30 minut to pełne godziny i wpół do. Czas: Europe/Warsaw. Zakres może przechodzić przez północ; takie same godziny oznaczają całą dobę.
 
 **Wstrzymaj sprawdzanie** zatrzymuje automat; ręczne sprawdzanie nadal działa. Po wznowieniu bot uwzględnia zaległe wpisy. **Usuń kanał powiadomień** odłącza kanał i zatrzymuje automat, ale nie usuwa kanału na Discordzie.
@@ -57,19 +59,21 @@ Bot potrzebuje uprawnień View Channels, Send Messages i Embed Links w wybranym 
 
 ## Prywatna konfiguracja
 
-| Zmienna                                        | Zastosowanie                                                     |
-| ---------------------------------------------- | ---------------------------------------------------------------- |
-| `FORUM_URL`                                    | Adres forum, wymagany; w kodzie nie ma adresu zastępczego        |
-| `FORUM_USERNAME`, `FORUM_PASSWORD`             | Dane konta forum                                                 |
-| `FORUM_NAME`                                   | Nazwa w stopce powiadomienia                                     |
-| `FORUM_BREADCRUMB_PREFIX`                      | Opcjonalny prefiks usuwany z nazwy działu                        |
-| `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY` | Identyfikator aplikacji i publiczny klucz weryfikacji interakcji |
-| `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`        | Token bota i docelowy serwer                                     |
-| `SECRETS_FILE`                                 | Ścieżka do prywatnego pliku z danymi dostępu                     |
-| `DATABASE_PATH`, `FORUM_SESSION_PATH`          | Ścieżki bazy i ciasteczek sesji                                  |
-| `HTTP_BASE_PATH`, `PORT`                       | Prefiks ścieżek i port serwera HTTP                              |
-| `ACTIVITY_CAMERA_CHECK_URL`                    | Adres playlisty HLS kamery do kontroli, gdy nie ma pliku kamer   |
-| `ENV_FILE`                                     | Opcjonalna ścieżka pliku środowiskowego dla `startup.cjs`        |
+| Zmienna                                           | Zastosowanie                                                     |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| `FORUM_URL`                                       | Adres forum, wymagany; w kodzie nie ma adresu zastępczego        |
+| `FORUM_USERNAME`, `FORUM_PASSWORD`                | Dane konta forum                                                 |
+| `FORUM_NAME`                                      | Nazwa w stopce powiadomienia                                     |
+| `FORUM_BREADCRUMB_PREFIX`                         | Opcjonalny prefiks usuwany z nazwy działu                        |
+| `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`    | Identyfikator aplikacji i publiczny klucz weryfikacji interakcji |
+| `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`           | Token bota i docelowy serwer                                     |
+| `SECRETS_FILE`                                    | Ścieżka do prywatnego pliku z danymi dostępu                     |
+| `DATABASE_PATH`, `FORUM_SESSION_PATH`             | Ścieżki bazy i ciasteczek sesji                                  |
+| `HTTP_BASE_PATH`, `PORT`                          | Prefiks ścieżek i port serwera HTTP                              |
+| `ACTIVITY_CAMERA_CHECK_URL`                       | Adres playlisty HLS kamery do kontroli, gdy nie ma pliku kamer   |
+| `SKY_LATITUDE`, `SKY_LONGITUDE`, `SKY_PLACE_NAME` | Miejsce prognozy `/niebo`                                        |
+| `SKY_CACHE_MINUTES`                               | Czas pamiętania prognozy w minutach, domyślnie 60                |
+| `ENV_FILE`                                        | Opcjonalna ścieżka pliku środowiskowego dla `startup.cjs`        |
 
 Nie dodawaj do Gita plików `.env`, `.deploy.psd1`, danych konta, sesji, baz, kopii zapasowych ani materiałów z paneli administracyjnych. `.gitignore` wyklucza je z repozytorium. Publiczne szablony zawierają wyłącznie przykłady. Logo i grafiki konkretnego wdrożenia również pozostają poza publicznym kodem.
 
@@ -103,6 +107,7 @@ Uruchamiaj `scripts/maintenance.js` co minutę w cron z katalogu aplikacji, uży
 | `src/forum/ForumMonitor.js`        | Wykrywanie, dostarczanie i deduplikacja |
 | `src/forum/ForumSchedule.js`       | Obliczanie harmonogramu                 |
 | `src/cameras/`                     | Kontrola działania kamer i komunikaty   |
+| `src/weather/`                     | Prognoza nieba i ocena godzin           |
 | `src/storage/Database.js`          | SQLite i aktualizacje schematu          |
 | `src/http/InteractionServer.js`    | Podpisy Discorda i obsługa HTTP         |
 | `tests/`                           | Testy zachowania i regresji             |

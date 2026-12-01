@@ -1,3 +1,4 @@
+import { ActivityHttp } from './src/activity/ActivityHttp.js';
 import { runtime } from './src/runtime.js';
 import { InteractionServer } from './src/http/InteractionServer.js';
 
@@ -6,6 +7,14 @@ const server = new InteractionServer(
   process.env.DISCORD_PUBLIC_KEY,
   process.env.DISCORD_APPLICATION_ID,
   app.commands,
+  new ActivityHttp({
+    applicationId: process.env.DISCORD_APPLICATION_ID,
+    basePath: process.env.HTTP_BASE_PATH,
+    streamPath: process.env.ACTIVITY_STREAM_PATH,
+    camerasFile: process.env.ACTIVITY_CAMERAS_FILE,
+    bannerFile: process.env.ACTIVITY_BANNER_FILE,
+    enabled: process.env.ACTIVITY_ENABLED === 'true',
+  }),
 );
 await server.listen(Number(process.env.PORT || 3001));
 console.log('Forum Bot HTTP server started.');
@@ -17,6 +26,11 @@ function schedule() {
       await app.monitor.hourly();
     } catch {
       console.error('Hourly forum check failed.');
+    }
+    try {
+      await app.cameraMonitor.run();
+    } catch {
+      console.error('Camera check failed.');
     }
     schedule();
   }, delay);

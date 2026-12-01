@@ -1,0 +1,10 @@
+{
+  "launchDescription": "Publish an AllSky camera panel in a text channel",
+  "channelDescription": "Channel for the permanent camera panel",
+  "disabled": "The AllSky Activity is not configured yet. Contact a server administrator.",
+  "button": "Open AllSky preview",
+  "panel": "**AllSky**\nOpen the live camera preview with the button below. You can keep using this channel while watching.",
+  "published": "The AllSky panel was published in <#{channel}>. You can pin the message.",
+  "invalid": "Open the AllSky panel on the configured server.",
+  "bannerDescription": "AllSky live sky camera preview."
+}

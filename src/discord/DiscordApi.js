@@ -7,14 +7,27 @@ export class DiscordApi {
     this.token = token;
     this.baseUrl = baseUrl?.replace(/\/$/, '');
   }
-  async request(path, method = 'GET', body) {
+  async request(path, method = 'GET', body, files = []) {
     if (!this.baseUrl)
       throw new Error('Configure DISCORD_API_BASE_URL in the private environment.');
     for (let attempt = 0; attempt < 4; attempt++) {
+      let payload = body ? JSON.stringify(body) : undefined;
+      const headers = { Authorization: `Bot ${this.token}` };
+      if (files.length) {
+        payload = new FormData();
+        payload.append('payload_json', JSON.stringify(body || {}));
+        files.forEach((file, index) =>
+          payload.append(
+            `files[${index}]`,
+            new Blob([file.data], { type: file.contentType }),
+            file.name,
+          ),
+        );
+      } else headers['Content-Type'] = 'application/json';
       const response = await fetch(`${this.baseUrl}/${path}`, {
         method,
-        headers: { Authorization: `Bot ${this.token}`, 'Content-Type': 'application/json' },
-        ...(body ? { body: JSON.stringify(body) } : {}),
+        headers,
+        ...(payload ? { body: payload } : {}),
         signal: AbortSignal.timeout(15000),
       });
       if (response.ok) return response.status === 204 ? null : response.json();

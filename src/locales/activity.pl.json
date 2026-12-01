@@ -1,0 +1,10 @@
+{
+  "launchDescription": "Opublikuj panel podglądu AllSky na kanale tekstowym",
+  "channelDescription": "Kanał dla stałej wiadomości z podglądem kamery",
+  "disabled": "Podgląd AllSky nie jest jeszcze skonfigurowany. Skontaktuj się z administratorem serwera.",
+  "button": "Otwórz podgląd AllSky",
+  "panel": "**AllSky**\nKliknij przycisk, aby otworzyć podgląd kamery na żywo. Podczas oglądania możesz dalej pisać na tym kanale.",
+  "published": "Panel AllSky został opublikowany na <#{channel}>. Możesz przypiąć tę wiadomość.",
+  "invalid": "Otwórz panel AllSky na skonfigurowanym serwerze.",
+  "bannerDescription": "AllSky. Podgląd nieba na żywo. PTMA Szczecin."
+}

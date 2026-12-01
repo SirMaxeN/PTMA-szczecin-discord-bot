@@ -25,6 +25,10 @@ export class Database {
       CREATE TABLE IF NOT EXISTS forum_topics(guild TEXT,channel TEXT,topic_url TEXT,starter_post TEXT,message TEXT,thread TEXT,PRIMARY KEY(guild,channel,topic_url));
       CREATE TABLE IF NOT EXISTS message_locations(guild TEXT,post TEXT,channel TEXT,message TEXT,PRIMARY KEY(guild,post));
     `);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS camera_settings(guild TEXT PRIMARY KEY,channel TEXT,interval INTEGER NOT NULL DEFAULT 360);
+      CREATE TABLE IF NOT EXISTS camera_status(guild TEXT,camera TEXT,state TEXT,since TEXT,checked TEXT,next_check INTEGER,reason TEXT,channel TEXT,message TEXT,dismissed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(guild,camera));
+    `);
     if (
       !this.db
         .prepare('PRAGMA table_info(settings)')
@@ -184,6 +188,64 @@ export class Database {
         'INSERT INTO deliveries VALUES(?,?,?,?) ON CONFLICT(guild,post) DO UPDATE SET sent=excluded.sent',
       )
       .run(guild, String(post), nonce, new Date().toISOString());
+  }
+  static cameraIntervals = [15, 30, 60, 120, 180, 360, 720];
+  cameraSettings(guild) {
+    return (
+      this.db.prepare('SELECT channel,interval FROM camera_settings WHERE guild=?').get(guild) || {
+        channel: null,
+        interval: 360,
+      }
+    );
+  }
+  cameraGuilds() {
+    return this.db.prepare('SELECT * FROM camera_settings WHERE channel IS NOT NULL').all();
+  }
+  setCameraChannel(guild, channel) {
+    this.db
+      .prepare(
+        'INSERT INTO camera_settings(guild,channel) VALUES(?,?) ON CONFLICT(guild) DO UPDATE SET channel=excluded.channel',
+      )
+      .run(guild, channel);
+    // A new channel or schedule applies from the next maintenance minute.
+    this.db.prepare('UPDATE camera_status SET next_check=NULL WHERE guild=?').run(guild);
+  }
+  setCameraInterval(guild, interval) {
+    if (!Database.cameraIntervals.includes(interval))
+      throw new Error('Nieprawidłowa częstotliwość sprawdzania kamery.');
+    this.db
+      .prepare(
+        'INSERT INTO camera_settings(guild,interval) VALUES(?,?) ON CONFLICT(guild) DO UPDATE SET interval=excluded.interval',
+      )
+      .run(guild, interval);
+    this.db.prepare('UPDATE camera_status SET next_check=NULL WHERE guild=?').run(guild);
+  }
+  cameraStatuses(guild) {
+    return this.db.prepare('SELECT * FROM camera_status WHERE guild=?').all(guild);
+  }
+  cameraStatus(guild, camera) {
+    return this.db
+      .prepare('SELECT * FROM camera_status WHERE guild=? AND camera=?')
+      .get(guild, camera);
+  }
+  saveCameraStatus(guild, camera, status) {
+    const row = { ...this.cameraStatus(guild, camera), ...status };
+    this.db
+      .prepare(
+        'INSERT INTO camera_status VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(guild,camera) DO UPDATE SET state=excluded.state,since=excluded.since,checked=excluded.checked,next_check=excluded.next_check,reason=excluded.reason,channel=excluded.channel,message=excluded.message,dismissed=excluded.dismissed',
+      )
+      .run(
+        guild,
+        camera,
+        row.state ?? null,
+        row.since ?? null,
+        row.checked ?? null,
+        row.next_check ?? null,
+        row.reason ?? null,
+        row.channel ?? null,
+        row.message ?? null,
+        row.dismissed ? 1 : 0,
+      );
   }
   acquire(name, owner, ttl = 900000) {
     const result = this.db

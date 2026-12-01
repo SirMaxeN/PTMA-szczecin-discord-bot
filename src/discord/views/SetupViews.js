@@ -18,6 +18,12 @@ export class SetupViews {
           },
           {
             type: 2,
+            style: 1,
+            label: 'AllSky',
+            custom_id: `setup:${interaction.member.user.id}:allsky`,
+          },
+          {
+            type: 2,
             style: 2,
             label: 'Pomoc',
             custom_id: `setup:${interaction.member.user.id}:help`,

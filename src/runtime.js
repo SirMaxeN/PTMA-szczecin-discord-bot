@@ -5,6 +5,8 @@ import { ForumClient } from './forum/ForumClient.js';
 import { ForumMonitor } from './forum/ForumMonitor.js';
 import { Commands } from './discord/Commands.js';
 import { loadPrivateConfig } from './config.js';
+import { CameraCatalog } from './activity/CameraCatalog.js';
+import { CameraMonitor } from './cameras/CameraMonitor.js';
 
 export function runtime() {
   loadPrivateConfig();
@@ -24,12 +26,22 @@ export function runtime() {
   });
   const threadedDelivery = new ThreadedForumDelivery(database, discord, forum);
   const monitor = new ForumMonitor(database, forum, discord, threadedDelivery);
+  const cameraMonitor = new CameraMonitor(
+    database,
+    discord,
+    new CameraCatalog({
+      camerasFile: process.env.ACTIVITY_CAMERAS_FILE,
+      streamPath: process.env.ACTIVITY_STREAM_PATH,
+      checkUrl: process.env.ACTIVITY_CAMERA_CHECK_URL,
+    }),
+  );
   return {
     database,
     discord,
     forum,
     monitor,
     threadedDelivery,
-    commands: new Commands(database, monitor, discord, process.env.DISCORD_GUILD_ID),
+    cameraMonitor,
+    commands: new Commands(database, monitor, discord, process.env.DISCORD_GUILD_ID, cameraMonitor),
   };
 }

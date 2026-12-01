@@ -7,12 +7,18 @@ export class Commands {
     return commandDefinitions;
   }
 
-  constructor(database, monitor, discord, allowedGuild) {
-    this.registry = createCommandRegistry(database, monitor, discord, allowedGuild);
+  constructor(database, monitor, discord, allowedGuild, cameraMonitor = null) {
+    this.registry = createCommandRegistry(database, monitor, discord, allowedGuild, cameraMonitor);
   }
 
   async handle(interaction) {
     try {
+      // Only this read-only viewer action is public. Administrative commands
+      // and every setup component retain the existing role authorization.
+      if (interaction.type === 3) {
+        const viewer = this.registry.publicComponents.get(interaction.data?.custom_id);
+        if (viewer) return viewer(interaction);
+      }
       this.registry.access.authorize(interaction);
       let handler;
       if (interaction.type === 2) {

@@ -16,6 +16,8 @@ Bot przenosi powiadomienia o nowych wpisach z forum Asgaros na Discorda. Działa
 
 `/forum fetch` sprawdza forum od razu i wysyła nowe wpisy. Jeśli nic nie przybyło, pokazuje prywatną odpowiedź. **Podgląd lokalny** wyświetla wyniki wyłącznie osobie, która go uruchomiła. Nie publikuje wpisów i nie oznacza ich jako wysłanych.
 
+**AllSky** w `/setup` ustawia kontrolę kamery: kanał komunikatów i częstotliwość od co 15 minut do co 12 godzin, domyślnie co 6 godzin (00:00, 06:00, 12:00, 18:00). Gdy kamera nie działa, bot publikuje komunikat na wybranym kanale i sprawdza ją co 15 minut; gdy obraz wróci, usuwa komunikat. Awaria jest zgłaszana dopiero po dwóch nieudanych próbach w odstępie 30 sekund. Komunikat usunięty ręcznie nie wraca do końca danej awarii. Szczegóły w [docs/ACTIVITY.md](docs/ACTIVITY.md).
+
 Harmonogram obejmuje godziny od i do oraz odstęp 30 minut, 1, 2 lub 4 godziny. Pierwsza i ostatnia godzina zawsze obejmują sprawdzenie. Przykład: 11:00 do 16:00 co 2 godziny oznacza 11:00, 13:00, 15:00 i 16:00. Co 30 minut to pełne godziny i wpół do. Czas: Europe/Warsaw. Zakres może przechodzić przez północ; takie same godziny oznaczają całą dobę.
 
 **Wstrzymaj sprawdzanie** zatrzymuje automat; ręczne sprawdzanie nadal działa. Po wznowieniu bot uwzględnia zaległe wpisy. **Usuń kanał powiadomień** odłącza kanał i zatrzymuje automat, ale nie usuwa kanału na Discordzie.
@@ -66,6 +68,7 @@ Bot potrzebuje uprawnień View Channels, Send Messages i Embed Links w wybranym 
 | `SECRETS_FILE`                                 | Ścieżka do prywatnego pliku z danymi dostępu                     |
 | `DATABASE_PATH`, `FORUM_SESSION_PATH`          | Ścieżki bazy i ciasteczek sesji                                  |
 | `HTTP_BASE_PATH`, `PORT`                       | Prefiks ścieżek i port serwera HTTP                              |
+| `ACTIVITY_CAMERA_CHECK_URL`                    | Adres playlisty HLS kamery do kontroli, gdy nie ma pliku kamer   |
 | `ENV_FILE`                                     | Opcjonalna ścieżka pliku środowiskowego dla `startup.cjs`        |
 
 Nie dodawaj do Gita plików `.env`, `.deploy.psd1`, danych konta, sesji, baz, kopii zapasowych ani materiałów z paneli administracyjnych. `.gitignore` wyklucza je z repozytorium. Publiczne szablony zawierają wyłącznie przykłady. Logo i grafiki konkretnego wdrożenia również pozostają poza publicznym kodem.
@@ -99,6 +102,7 @@ Uruchamiaj `scripts/maintenance.js` co minutę w cron z katalogu aplikacji, uży
 | `src/forum/parsing/`               | Odczyt postów i dat z HTML              |
 | `src/forum/ForumMonitor.js`        | Wykrywanie, dostarczanie i deduplikacja |
 | `src/forum/ForumSchedule.js`       | Obliczanie harmonogramu                 |
+| `src/cameras/`                     | Kontrola działania kamer i komunikaty   |
 | `src/storage/Database.js`          | SQLite i aktualizacje schematu          |
 | `src/http/InteractionServer.js`    | Podpisy Discorda i obsługa HTTP         |
 | `tests/`                           | Testy zachowania i regresji             |

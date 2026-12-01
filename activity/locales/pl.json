@@ -1,0 +1,14 @@
+{
+  "connecting": "Łączenie",
+  "live": "Na żywo",
+  "buffering": "Wczytywanie",
+  "retry": "Spróbuj ponownie",
+  "unavailable": "Kamera nie odpowiada. Spróbuj ponownie za chwilę.",
+  "unsupported": "To urządzenie nie obsługuje tego formatu wideo.",
+  "start": "Dotknij, aby uruchomić podgląd.",
+  "startButton": "Uruchom podgląd",
+  "disabled": "Podgląd kamery nie jest jeszcze włączony.",
+  "error": "Nie udało się uruchomić odtwarzacza.",
+  "stopped": "Kamera zatrzymana",
+  "sessionError": "Serwer kamery odrzucił sesję podglądu. Spróbuj ponownie. Jeśli problem wraca, zgłoś go administratorowi kamery."
+}

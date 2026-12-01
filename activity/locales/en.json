@@ -1,0 +1,14 @@
+{
+  "connecting": "Connecting",
+  "live": "Live",
+  "buffering": "Buffering",
+  "retry": "Try again",
+  "unavailable": "The camera is not responding. Try again in a moment.",
+  "unsupported": "This device cannot play this video stream.",
+  "start": "Tap to start the live view.",
+  "startButton": "Start live view",
+  "disabled": "The camera Activity is not enabled yet.",
+  "error": "The player could not start.",
+  "stopped": "Camera stopped",
+  "sessionError": "The camera server rejected the playback session. Try again. If the problem persists, contact the camera administrator."
+}

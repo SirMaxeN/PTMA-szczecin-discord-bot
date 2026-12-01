@@ -12,11 +12,13 @@ $server = "$($deployment.UserName)@$($deployment.HostName)"
 $remoteRoot = $deployment.RemoteRoot.TrimEnd('/')
 $sshPort = [int]$deployment.Port
 if ($sshPort -lt 1 -or $sshPort -gt 65535 -or $remoteRoot -notmatch '^/[a-zA-Z0-9_./-]+$' -or $deployment.ActivatePath -notmatch '^/[a-zA-Z0-9_./-]+$') { throw 'Invalid deployment port or path.' }
+& npm run build:activity
+if ($LASTEXITCODE -ne 0) { throw 'Activity build failed.' }
 $release = 'release-' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')
 $artifactDirectory = Join-Path $projectRoot 'local-artifacts'
 New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
 $archive = Join-Path $artifactDirectory "$release.tar.gz"
-& tar -czf $archive app.js startup.cjs package.json package-lock.json src scripts
+& tar -czf $archive app.js startup.cjs package.json package-lock.json src scripts activity public/activity
 if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
 & scp @sshOptions -P $sshPort $archive "${server}:${remoteRoot}/$release.tar.gz"
 if ($LASTEXITCODE -ne 0) { throw 'Upload failed.' }
@@ -38,6 +40,8 @@ node --input-type=module -e 'import fs from "node:fs"; fs.writeFileSync("tmp/rel
 touch tmp/restart.txt
 '@
 $remoteScript = $remoteScript.Replace('__RELEASE__', $release).Replace('__ROOT__', $remoteRoot).Replace('__ACTIVATE__', $deployment.ActivatePath)
-$remoteScript | & ssh @sshOptions -p $sshPort $server "tr -d '\r' | sh -s"
+# Windows PowerShell prefixes piped native input with one or more UTF-8 BOMs, which
+# breaks the first shell line (set -e). Strip them remotely before running the script.
+$remoteScript | & ssh @sshOptions -p $sshPort $server "tr -d '\r' | sed '1s/^\(\xEF\xBB\xBF\)*//' | sh -s"
 if ($LASTEXITCODE -ne 0) { throw 'Remote deployment failed.' }
 Write-Host 'Source uploaded. Verify the exact running release before marking deployment complete.'

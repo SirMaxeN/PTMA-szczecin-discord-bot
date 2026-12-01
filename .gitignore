@@ -19,3 +19,6 @@ tmp/
 # Private deployment settings and artwork
 .deploy.psd1
 assets/
+
+# Reproducible Activity bundle
+public/activity/

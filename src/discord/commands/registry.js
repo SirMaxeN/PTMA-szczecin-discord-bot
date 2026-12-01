@@ -1,9 +1,31 @@
+import { SkycamCommand } from './SkycamCommand.js';
+import activityEn from '../../locales/activity.en.json' with { type: 'json' };
+import activityPl from '../../locales/activity.pl.json' with { type: 'json' };
 import { CommandAccess } from '../interactions/CommandAccess.js';
 import { SetupViews } from '../views/SetupViews.js';
 import { SetupCommand } from './SetupCommand.js';
 import { ForumFetchCommand } from './ForumFetchCommand.js';
 
 export const commandDefinitions = [
+  {
+    name: 'skycam',
+    description: activityEn.launchDescription,
+    description_localizations: { pl: activityPl.launchDescription },
+    type: 1,
+    contexts: [0],
+    integration_types: [0],
+    default_member_permissions: null,
+    options: [
+      {
+        type: 7,
+        name: 'channel',
+        description: activityEn.channelDescription,
+        description_localizations: { pl: activityPl.channelDescription },
+        channel_types: [0, 5],
+        required: false,
+      },
+    ],
+  },
   {
     name: 'setup',
     description: 'Konfiguracja powiadomień forum',
@@ -26,14 +48,27 @@ export const commandDefinitions = [
 ];
 
 // Keep registration and dispatch together when adding a slash command.
-export function createCommandRegistry(database, monitor, discord, allowedGuild) {
+export function createCommandRegistry(database, monitor, discord, allowedGuild, cameraMonitor) {
+  const skycam = new SkycamCommand(discord);
   const access = new CommandAccess(database, allowedGuild);
   const views = new SetupViews(database, access);
   const fetchCommand = new ForumFetchCommand(database, monitor);
-  const setup = new SetupCommand(database, monitor, discord, access, views, fetchCommand);
+  const setup = new SetupCommand(
+    database,
+    monitor,
+    discord,
+    access,
+    views,
+    fetchCommand,
+    cameraMonitor,
+  );
   return {
     access,
+    publicComponents: new Map([
+      ['allsky:open', (interaction) => skycam.open(interaction, allowedGuild)],
+    ]),
     commands: new Map([
+      ['skycam', (interaction) => skycam.execute(interaction)],
       ['setup', (interaction) => setup.execute(interaction)],
       ['forum fetch', (interaction) => fetchCommand.execute(interaction)],
     ]),

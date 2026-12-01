@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>AllSky Live</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <main id="cameras" aria-label="Cameras"></main>
+    <div id="boot">
+      <p role="status" id="message">Connecting</p>
+      <button id="retry" type="button" hidden>Try again</button>
+    </div>
+    <template id="cameraTemplate">
+      <article class="camera">
+        <video muted autoplay playsinline disablepictureinpicture></video>
+        <div class="label" hidden>
+          <h2></h2>
+          <span class="status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="overlay">
+          <p class="message"></p>
+          <button data-action="retry" type="button" hidden></button>
+        </div>
+      </article>
+    </template>
+  </body>
+</html>

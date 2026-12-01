@@ -3,7 +3,7 @@ import { createPublicKey, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 export class InteractionServer {
-  constructor(publicKey, applicationId, commands) {
+  constructor(publicKey, applicationId, commands, activityHttp = null) {
     if (!/^[a-f0-9]{64}$/i.test(publicKey || '')) throw new Error('Invalid DISCORD_PUBLIC_KEY.');
     this.key = createPublicKey({
       key: Buffer.from(`302a300506032b6570032100${publicKey}`, 'hex'),
@@ -16,6 +16,7 @@ export class InteractionServer {
     this.apiBaseUrl = process.env.DISCORD_API_BASE_URL?.replace(/\/$/, '');
     this.applicationId = applicationId;
     this.commands = commands;
+    this.activityHttp = activityHttp;
     this.pending = new Map();
     try {
       this.release = JSON.parse(
@@ -36,6 +37,7 @@ export class InteractionServer {
   }
   async receive(req, res) {
     try {
+      if (await this.activityHttp?.handle(req, res)) return;
       const path = req.url.split('?')[0];
       if (req.method === 'GET' && this.healthPaths.has(path))
         return this.send(res, 200, {

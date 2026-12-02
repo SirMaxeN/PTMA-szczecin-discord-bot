@@ -1,7 +1,8 @@
-// Scores each hour of the coming night from a multi-model Open-Meteo forecast
-// and 7Timer! seeing. Scale: 5 excellent, 4 acceptable, 3 possible difficulties,
-// 2 at your own risk, 1 hopeless. Rules, not a trained model, so every score
-// can be explained and tuned.
+// Scores each hour of the coming night from a multi-model Open-Meteo forecast,
+// optional keyed providers (meteoblue, Tomorrow.io) and 7Timer! seeing.
+// Scale: 5 excellent, 4 acceptable, 3 possible difficulties, 2 at your own risk,
+// 1 hopeless. Rules, not a trained model, so every score can be explained and tuned.
+import { valueAt } from './sources.js';
 
 export const MODELS = [
   'ecmwf_ifs025',
@@ -24,16 +25,57 @@ const WEIGHTS = {
   dmi_harmonie_arome_europe: 2,
   metno_seamless: 1.5,
 };
-export const HOURLY = ['cloud_cover', 'precipitation', 'relative_humidity_2m'];
+export const HOURLY = [
+  'cloud_cover_low',
+  'cloud_cover_mid',
+  'cloud_cover_high',
+  'precipitation',
+  'relative_humidity_2m',
+  'temperature_2m',
+  'wind_speed_250hPa',
+];
+
+/**
+ * Share of the sky lost for observing in one model. Low and mid clouds block the
+ * view; high cirrus is usually thin, so it counts at half weight.
+ */
+export function effectiveCloud(low, mid, high) {
+  return 100 * (1 - (1 - low / 100) * (1 - mid / 100) * (1 - (0.5 * high) / 100));
+}
 
 const SYNODIC_MONTH = 29.530588853;
 const KNOWN_NEW_MOON = Date.UTC(2000, 0, 6, 18, 14) / 1000;
+const RAD = Math.PI / 180;
 
 /** Fraction of the Moon's disc that is lit, 0..1. */
 export function moonIllumination(unixSeconds) {
   const age =
     ((((unixSeconds - KNOWN_NEW_MOON) / 86400) % SYNODIC_MONTH) + SYNODIC_MONTH) % SYNODIC_MONTH;
   return (1 - Math.cos((2 * Math.PI * age) / SYNODIC_MONTH)) / 2;
+}
+
+/** Moon altitude in degrees, low-precision series (about 1 degree), enough for "is it up". */
+export function moonAltitude(unixSeconds, latitude, longitude) {
+  const d = unixSeconds / 86400 - 10957.5; // days since J2000.0
+  const meanLongitude = RAD * (218.316 + 13.176396 * d);
+  const anomaly = RAD * (134.963 + 13.064993 * d);
+  const node = RAD * (93.272 + 13.22935 * d);
+  const lon = meanLongitude + RAD * 6.289 * Math.sin(anomaly);
+  const lat = RAD * 5.128 * Math.sin(node);
+  const tilt = RAD * 23.4397;
+  const ra = Math.atan2(
+    Math.sin(lon) * Math.cos(tilt) - Math.tan(lat) * Math.sin(tilt),
+    Math.cos(lon),
+  );
+  const dec = Math.asin(
+    Math.sin(lat) * Math.cos(tilt) + Math.cos(lat) * Math.sin(tilt) * Math.sin(lon),
+  );
+  const hourAngle = RAD * (280.16 + 360.9856235 * d + longitude) - ra;
+  const phi = RAD * latitude;
+  return (
+    Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(hourAngle)) /
+    RAD
+  );
 }
 
 function cloudScore(cloud) {
@@ -44,25 +86,43 @@ function cloudScore(cloud) {
   return 1;
 }
 
-/** 7Timer! seeing class 1 (<0.5") .. 8 (>2.5") to the 1..5 scale. */
+/**
+ * 7Timer! seeing class 1 (<0.5") .. 8 (>2.5") to the 1..5 scale:
+ * under 1" excellent, 1-1.5" good, 1.5-2" fair, 2-2.5" poor, over 2.5" bad.
+ */
 export function seeingScore(seeing) {
-  return [null, 5, 5, 4, 3, 3, 2, 1, 1][seeing] ?? null;
+  return [null, 5, 5, 5, 4, 4, 3, 2, 1][seeing] ?? null;
 }
 
-/** Weighted mean and spread of one variable across the models that have a value. */
-function ensemble(hourly, variable, index) {
-  const values = [];
-  for (const model of MODELS) {
-    const value = hourly[`${variable}_${model}`]?.[index];
-    if (typeof value === 'number') values.push([value, WEIGHTS[model] || 1]);
-  }
+/** Seeing in arcseconds (meteoblue) to the same 1..5 scale. */
+export function arcsecScore(arcsec) {
+  if (arcsec <= 1) return 5;
+  if (arcsec <= 1.5) return 4;
+  if (arcsec <= 2) return 3;
+  if (arcsec <= 2.5) return 2;
+  return 1;
+}
+
+/** Jet stream speed (km/h at 250 hPa) to the 1..4 scale; a calm jet alone is not proof of excellent seeing. */
+export function jetScore(speed) {
+  if (speed <= 72) return 4;
+  if (speed <= 108) return 3;
+  if (speed <= 144) return 2;
+  return 1;
+}
+
+/** Weighted mean and spread of [value, weight] pairs that hold a number. */
+function combine(pairs) {
+  const values = pairs.filter(
+    ([value, weight]) => typeof value === 'number' && Number.isFinite(value) && weight > 0,
+  );
   if (!values.length) return null;
   const total = values.reduce((sum, [, weight]) => sum + weight, 0);
   const mean = values.reduce((sum, [value, weight]) => sum + value * weight, 0) / total;
   const spread = Math.sqrt(
     values.reduce((sum, [value, weight]) => sum + weight * (value - mean) ** 2, 0) / total,
   );
-  return { mean, spread, values: values.map(([value]) => value) };
+  return { mean, spread, count: values.length, values: values.map(([value]) => value) };
 }
 
 /** Seeing from the 7Timer! point closest to the hour, if within 90 minutes. */
@@ -92,24 +152,102 @@ export function selectNight(forecast, now) {
   return nights.find((night) => current < night.end) || null;
 }
 
-/** 24 hours from the current or next sunset; daylight hours carry no astro score. */
-export function buildNight(forecast, astro, now = new Date()) {
+/** Effective cloud of one keyed source, from layers when it has them. */
+function sourceCloud(source, time) {
+  const [low, mid, high] = ['low', 'mid', 'high'].map((name) => valueAt(source, name, time));
+  if ([low, mid, high].every((value) => typeof value === 'number'))
+    return effectiveCloud(low, mid, high);
+  const total = valueAt(source, 'total', time);
+  if (typeof total !== 'number') return null;
+  const base = valueAt(source, 'cloudBase', time);
+  return typeof base === 'number' && base >= 6 ? total / 2 : total;
+}
+
+/**
+ * 24 hours from the current or next sunset; daylight hours carry no astro score.
+ * `sources` are keyed providers from sources.js, averaged in with their weights.
+ */
+export function buildNight(forecast, astro, now = new Date(), options = {}) {
+  const { sources = [], latitude, longitude } = options;
   const night = selectNight(forecast, now);
   if (!night) throw new Error('Prognoza nie obejmuje najbliższej nocy.');
   const until = night.start + 86400;
   const times = forecast.hourly?.time || [];
+  const hourly = forecast.hourly || {};
+  const at = (variable, model, index) => hourly[`${variable}_${model}`]?.[index];
+  const models = (valueOf) => MODELS.map((model) => [valueOf(model), WEIGHTS[model] || 1]);
+  const keyed = (valueOf) => sources.map((source) => [valueOf(source), source.weight]);
+  const hasMoonPosition = Number.isFinite(latitude) && Number.isFinite(longitude);
   const hours = [];
   times.forEach((time, index) => {
     if (time + 3600 <= night.start || time >= until) return;
     const daylight = time >= night.end && (!night.nextSunset || time + 3600 <= night.nextSunset);
-    const cloud = ensemble(forecast.hourly, 'cloud_cover', index);
+    const cloud = combine([
+      ...models((model) => {
+        const layers = ['low', 'mid', 'high'].map((name) =>
+          at(`cloud_cover_${name}`, model, index),
+        );
+        return layers.every((value) => typeof value === 'number')
+          ? effectiveCloud(...layers)
+          : undefined;
+      }),
+      ...keyed((source) => sourceCloud(source, time)),
+    ]);
     if (!cloud) return;
-    const rain = ensemble(forecast.hourly, 'precipitation', index);
-    const humidity = ensemble(forecast.hourly, 'relative_humidity_2m', index);
-    const rainShare = rain
-      ? rain.values.filter((value) => value >= 0.1).length / rain.values.length
-      : 0;
-    const seeing = seeingScore(seeingAt(astro, time));
+    const layers = ['low', 'mid', 'high'].map((name) =>
+      Math.round(
+        combine([
+          ...models((model) => at(`cloud_cover_${name}`, model, index)),
+          ...keyed((source) => valueAt(source, name, time)),
+        ])?.mean ?? 0,
+      ),
+    );
+    // Rain: models vote 1 when they expect 0.1 mm or more; providers vote their probability.
+    const rainShare =
+      combine([
+        ...models((model) => {
+          const value = at('precipitation', model, index);
+          return typeof value === 'number' ? (value >= 0.1 ? 1 : 0) : undefined;
+        }),
+        ...keyed((source) => {
+          const probability = valueAt(source, 'rainProbability', time);
+          return typeof probability === 'number' ? probability / 100 : undefined;
+        }),
+      ])?.mean ?? 0;
+    const rain = combine(models((model) => at('precipitation', model, index)));
+    const humidity = combine([
+      ...models((model) => at('relative_humidity_2m', model, index)),
+      ...keyed((source) => valueAt(source, 'humidity', time)),
+    ]);
+    const temperature = combine([
+      ...models((model) => at('temperature_2m', model, index)),
+      ...keyed((source) => valueAt(source, 'temperature', time)),
+    ]);
+    const jet = combine(models((model) => at('wind_speed_250hPa', model, index)));
+    // meteoblue seeing, when its package is enabled, replaces the 7Timer!/jet estimate.
+    const arcsec = sources
+      .map((source) => valueAt(source, 'seeingArcsec', time))
+      .find((value) => typeof value === 'number');
+    const timer = seeingScore(seeingAt(astro, time));
+    const jetSeeing = jet ? jetScore(jet.mean) : null;
+    const seeing =
+      typeof arcsec === 'number'
+        ? arcsecScore(arcsec)
+        : timer !== null && jetSeeing !== null
+          ? Math.round((timer + jetSeeing) / 2)
+          : (timer ?? jetSeeing);
+    // Moonlight: meteoblue's value when available, else lit fraction while the Moon is up.
+    const keyedMoon = sources
+      .map((source) => valueAt(source, 'moonlight', time))
+      .find((value) => typeof value === 'number');
+    const moonlight =
+      typeof keyedMoon === 'number'
+        ? Math.round(keyedMoon)
+        : hasMoonPosition
+          ? moonAltitude(time + 1800, latitude, longitude) > 0
+            ? Math.round(moonIllumination(time + 1800) * 100)
+            : 0
+          : null;
     let score = cloudScore(cloud.mean);
     if (seeing !== null && seeing <= 2) score -= 1;
     if (humidity && humidity.mean >= 95) score -= 1;
@@ -119,16 +257,25 @@ export function buildNight(forecast, astro, now = new Date()) {
     hours.push({
       time,
       cloud: Math.round(cloud.mean),
+      layers,
       rainShare,
       rain: rain ? rain.mean : 0,
+      temperature: temperature ? Math.round(temperature.mean) : null,
+      moonlight,
       seeing,
       score: daylight ? null : score,
       daylight,
       uncertain: cloud.spread >= 30,
-      models: cloud.values.length,
+      models: cloud.count,
     });
   });
-  return { ...night, until, hours, moon: moonIllumination((night.start + night.end) / 2) };
+  return {
+    ...night,
+    until,
+    hours,
+    moon: moonIllumination((night.start + night.end) / 2),
+    sources: sources.map((source) => source.name),
+  };
 }
 
 /** Longest run of the best score of 3 or more. */

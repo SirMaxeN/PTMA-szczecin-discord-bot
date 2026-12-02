@@ -18,7 +18,7 @@ Bot przenosi powiadomienia o nowych wpisach z forum Asgaros na Discorda. Działa
 
 **AllSky** w `/setup` ustawia kontrolę kamery: kanał komunikatów i częstotliwość od co 15 minut do co 12 godzin, domyślnie co 6 godzin (00:00, 06:00, 12:00, 18:00). Gdy kamera nie działa, bot publikuje komunikat na wybranym kanale i sprawdza ją co 15 minut; gdy obraz wróci, usuwa komunikat. Awaria jest zgłaszana dopiero po dwóch nieudanych próbach w odstępie 30 sekund. Komunikat usunięty ręcznie nie wraca do końca danej awarii. Szczegóły w [docs/ACTIVITY.md](docs/ACTIVITY.md).
 
-`/niebo` pokazuje prywatną tabelę warunków do obserwacji na 24 godziny od obecnego lub najbliższego zachodu słońca: co godzinę chmury, odsetek modeli z opadem, seeing i ocenę 5–1 (5 doskonale, 1 beznadzieja); godziny dzienne mają ☀️ zamiast oceny. Dane to średnia ważona 12 modeli Open-Meteo (licencja CC BY 4.0, darmowa do użytku niekomercyjnego) i seeing z 7Timer!. Odpowiedzi są zapamiętywane w bazie przez `SKY_CACHE_MINUTES` (domyślnie 60, minimum 15). Jedno odświeżenie to około 5 ważonych zapytań, więc nawet minimalny czas zostaje daleko poniżej darmowego limitu 10 000 zapytań dziennie. Komenda działa dla wszystkich członków skonfigurowanego serwera.
+`/niebo` returns a private, hourly observing forecast for 24 hours from the current or next sunset. It includes temperature, low/mid/high cloud cover, precipitation chance, seeing, moonlight above the horizon, and an observing score from 1 to 5. High clouds count half toward the cloud score. The forecast combines Open-Meteo models, 7Timer! seeing, and jet-stream speed, with optional meteoblue and Tomorrow.io data. meteoblue receives the highest individual forecast weight when available. Moonlight is estimated locally unless the corresponding meteoblue package supplies it. API keys are loaded from the server environment and omitted from cache keys. The command is available to members of the configured server.
 
 Harmonogram obejmuje godziny od i do oraz odstęp 30 minut, 1, 2 lub 4 godziny. Pierwsza i ostatnia godzina zawsze obejmują sprawdzenie. Przykład: 11:00 do 16:00 co 2 godziny oznacza 11:00, 13:00, 15:00 i 16:00. Co 30 minut to pełne godziny i wpół do. Czas: Europe/Warsaw. Zakres może przechodzić przez północ; takie same godziny oznaczają całą dobę.
 
@@ -73,6 +73,9 @@ Bot potrzebuje uprawnień View Channels, Send Messages i Embed Links w wybranym 
 | `ACTIVITY_CAMERA_CHECK_URL`                       | Adres playlisty HLS kamery do kontroli, gdy nie ma pliku kamer   |
 | `SKY_LATITUDE`, `SKY_LONGITUDE`, `SKY_PLACE_NAME` | Miejsce prognozy `/niebo`                                        |
 | `SKY_CACHE_MINUTES`                               | Czas pamiętania prognozy w minutach, domyślnie 60                |
+| `METEOBLUE_API_KEY`, `TOMORROW_API_KEY` | Optional forecast API keys, stored in the private server environment |
+| `METEOBLUE_PACKAGES` | meteoblue packages, defaults to `clouds-3h` |
+| `METEOBLUE_CACHE_MINUTES`, `TOMORROW_CACHE_MINUTES` | Provider refresh intervals, 480 and 60 minutes by default |
 | `ENV_FILE`                                        | Opcjonalna ścieżka pliku środowiskowego dla `startup.cjs`        |
 
 Nie dodawaj do Gita plików `.env`, `.deploy.psd1`, danych konta, sesji, baz, kopii zapasowych ani materiałów z paneli administracyjnych. `.gitignore` wyklucza je z repozytorium. Publiczne szablony zawierają wyłącznie przykłady. Logo i grafiki konkretnego wdrożenia również pozostają poza publicznym kodem.

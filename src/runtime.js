@@ -42,6 +42,15 @@ export function runtime() {
         longitude: Number(process.env.SKY_LONGITUDE),
         place: process.env.SKY_PLACE_NAME || 'wybrane miejsce',
         cacheMinutes: Number(process.env.SKY_CACHE_MINUTES || 60),
+        meteoblue: {
+          key: process.env.METEOBLUE_API_KEY,
+          packages: process.env.METEOBLUE_PACKAGES,
+          cacheMinutes: Number(process.env.METEOBLUE_CACHE_MINUTES || 480),
+        },
+        tomorrow: {
+          key: process.env.TOMORROW_API_KEY,
+          cacheMinutes: Number(process.env.TOMORROW_CACHE_MINUTES || 60),
+        },
       })
     : null;
   return {

@@ -1,4 +1,5 @@
 import { commandDefinitions, createCommandRegistry } from './commands/registry.js';
+import { WeatherPosts } from '../weather/WeatherPosts.js';
 import { reply } from './interactions/responses.js';
 
 /** Routes all interactions through the same authorization boundary. */
@@ -7,7 +8,15 @@ export class Commands {
     return commandDefinitions;
   }
 
-  constructor(database, monitor, discord, allowedGuild, cameraMonitor = null, skyForecast = null) {
+  constructor(
+    database,
+    monitor,
+    discord,
+    allowedGuild,
+    cameraMonitor = null,
+    skyForecast = null,
+    weatherPosts = new WeatherPosts(database, discord, skyForecast),
+  ) {
     this.registry = createCommandRegistry(
       database,
       monitor,
@@ -15,6 +24,7 @@ export class Commands {
       allowedGuild,
       cameraMonitor,
       skyForecast,
+      weatherPosts,
     );
   }
 

@@ -1,8 +1,6 @@
-// Turns keyed forecast providers into one shape the night scorer can average
-// with the Open-Meteo models: a named, weighted source with time series.
+// Normalizes meteoblue packages into named hourly or sub-hourly time series.
 
-/** meteoblue is a learning multimodel with station corrections, so it counts most. */
-export const SOURCE_WEIGHTS = { meteoblue: 12, tomorrow: 2 };
+const METEOBLUE_WEIGHT = 12;
 
 const METEOBLUE_FIELDS = {
   lowclouds: 'low',
@@ -32,31 +30,7 @@ export function parseMeteoblue(body) {
     sections.push({ step, time: data.time.map(toUnix), series });
   }
   sections.sort((a, b) => a.step - b.step);
-  return sections.length ? { name: 'meteoblue', weight: SOURCE_WEIGHTS.meteoblue, sections } : null;
-}
-
-/** Tomorrow.io reports total cloud only; a cloud base above 6 km is treated as thin cirrus. */
-export function parseTomorrow(body) {
-  const hourly = body?.timelines?.hourly;
-  if (!Array.isArray(hourly) || !hourly.length) return null;
-  const pick = (key) => hourly.map((item) => item.values?.[key] ?? null);
-  return {
-    name: 'tomorrow',
-    weight: SOURCE_WEIGHTS.tomorrow,
-    sections: [
-      {
-        step: 3600,
-        time: hourly.map((item) => toUnix(item.time)),
-        series: {
-          total: pick('cloudCover'),
-          cloudBase: pick('cloudBase'),
-          rainProbability: pick('precipitationProbability'),
-          humidity: pick('humidity'),
-          temperature: pick('temperature'),
-        },
-      },
-    ],
-  };
+  return sections.length ? { name: 'meteoblue', weight: METEOBLUE_WEIGHT, sections } : null;
 }
 
 function toUnix(value) {

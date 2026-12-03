@@ -7,6 +7,7 @@ import { Commands } from './discord/Commands.js';
 import { loadPrivateConfig } from './config.js';
 import { CameraCatalog } from './activity/CameraCatalog.js';
 import { CameraMonitor } from './cameras/CameraMonitor.js';
+import { WeatherPosts } from './weather/WeatherPosts.js';
 import { SkyForecast } from './weather/SkyForecast.js';
 
 export function runtime() {
@@ -41,18 +42,16 @@ export function runtime() {
         latitude: Number(process.env.SKY_LATITUDE),
         longitude: Number(process.env.SKY_LONGITUDE),
         place: process.env.SKY_PLACE_NAME || 'wybrane miejsce',
-        cacheMinutes: Number(process.env.SKY_CACHE_MINUTES || 60),
+        cacheMinutes: Number(process.env.SKY_CACHE_MINUTES || 180),
         meteoblue: {
-          key: process.env.METEOBLUE_API_KEY,
+          key: process.env.METEOBLUE_API_ENABLED === 'false' ? '' : process.env.METEOBLUE_API_KEY,
+          attributionUrl: process.env.METEOBLUE_ATTRIBUTION_URL,
           packages: process.env.METEOBLUE_PACKAGES,
           cacheMinutes: Number(process.env.METEOBLUE_CACHE_MINUTES || 480),
         },
-        tomorrow: {
-          key: process.env.TOMORROW_API_KEY,
-          cacheMinutes: Number(process.env.TOMORROW_CACHE_MINUTES || 60),
-        },
       })
     : null;
+  const weatherPosts = new WeatherPosts(database, discord, skyForecast);
   return {
     database,
     discord,
@@ -60,6 +59,7 @@ export function runtime() {
     monitor,
     threadedDelivery,
     cameraMonitor,
+    weatherPosts,
     commands: new Commands(
       database,
       monitor,
@@ -67,6 +67,7 @@ export function runtime() {
       process.env.DISCORD_GUILD_ID,
       cameraMonitor,
       skyForecast,
+      weatherPosts,
     ),
   };
 }

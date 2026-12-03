@@ -1,5 +1,5 @@
 // Scores each hour of the coming night from a multi-model Open-Meteo forecast,
-// optional keyed providers (meteoblue, Tomorrow.io) and 7Timer! seeing.
+// optional meteoblue forecasts and 7Timer! seeing.
 // Scale: 5 excellent, 4 acceptable, 3 possible difficulties, 2 at your own risk,
 // 1 hopeless. Rules, not a trained model, so every score can be explained and tuned.
 import { valueAt } from './sources.js';
@@ -157,31 +157,35 @@ function sourceCloud(source, time) {
   const [low, mid, high] = ['low', 'mid', 'high'].map((name) => valueAt(source, name, time));
   if ([low, mid, high].every((value) => typeof value === 'number'))
     return effectiveCloud(low, mid, high);
-  const total = valueAt(source, 'total', time);
-  if (typeof total !== 'number') return null;
-  const base = valueAt(source, 'cloudBase', time);
-  return typeof base === 'number' && base >= 6 ? total / 2 : total;
+  return valueAt(source, 'total', time);
 }
 
 /**
  * 24 hours from the current or next sunset; daylight hours carry no astro score.
- * `sources` are keyed providers from sources.js, averaged in with their weights.
+ * Available weather models are combined by weight, with meteoblue carrying the largest individual weight.
  */
 export function buildNight(forecast, astro, now = new Date(), options = {}) {
-  const { sources = [], latitude, longitude } = options;
+  const { sources = [], latitude, longitude, chartStart } = options;
   const night = selectNight(forecast, now);
   if (!night) throw new Error('Prognoza nie obejmuje najbliższej nocy.');
-  const until = night.start + 86400;
+  const start = chartStart ?? night.start;
+  const until = start + 86400;
   const times = forecast.hourly?.time || [];
   const hourly = forecast.hourly || {};
   const at = (variable, model, index) => hourly[`${variable}_${model}`]?.[index];
   const models = (valueOf) => MODELS.map((model) => [valueOf(model), WEIGHTS[model] || 1]);
   const keyed = (valueOf) => sources.map((source) => [valueOf(source), source.weight]);
   const hasMoonPosition = Number.isFinite(latitude) && Number.isFinite(longitude);
+  const sunrises = forecast.daily?.sunrise ?? [];
+  const sunsets = forecast.daily?.sunset ?? [];
   const hours = [];
   times.forEach((time, index) => {
-    if (time + 3600 <= night.start || time >= until) return;
-    const daylight = time >= night.end && (!night.nextSunset || time + 3600 <= night.nextSunset);
+    if (time + 3600 <= start || time >= until) return;
+    const midpoint = time + 1800;
+    const daylight =
+      chartStart == null
+        ? time >= night.end && (!night.nextSunset || time + 3600 <= night.nextSunset)
+        : sunrises.some((sunrise, index) => midpoint >= sunrise && midpoint < sunsets[index]);
     const cloud = combine([
       ...models((model) => {
         const layers = ['low', 'mid', 'high'].map((name) =>
@@ -194,26 +198,26 @@ export function buildNight(forecast, astro, now = new Date(), options = {}) {
       ...keyed((source) => sourceCloud(source, time)),
     ]);
     if (!cloud) return;
-    const layers = ['low', 'mid', 'high'].map((name) =>
-      Math.round(
+    const layerMeans = ['low', 'mid', 'high'].map(
+      (name) =>
         combine([
           ...models((model) => at(`cloud_cover_${name}`, model, index)),
           ...keyed((source) => valueAt(source, name, time)),
-        ])?.mean ?? 0,
-      ),
+        ])?.mean ?? null,
     );
+    const layers = layerMeans.map((mean) => Math.round(mean ?? 0));
     // Rain: models vote 1 when they expect 0.1 mm or more; providers vote their probability.
-    const rainShare =
-      combine([
-        ...models((model) => {
-          const value = at('precipitation', model, index);
-          return typeof value === 'number' ? (value >= 0.1 ? 1 : 0) : undefined;
-        }),
-        ...keyed((source) => {
-          const probability = valueAt(source, 'rainProbability', time);
-          return typeof probability === 'number' ? probability / 100 : undefined;
-        }),
-      ])?.mean ?? 0;
+    const precipitation = combine([
+      ...models((model) => {
+        const value = at('precipitation', model, index);
+        return typeof value === 'number' ? (value >= 0.1 ? 1 : 0) : undefined;
+      }),
+      ...keyed((source) => {
+        const probability = valueAt(source, 'rainProbability', time);
+        return typeof probability === 'number' ? probability / 100 : undefined;
+      }),
+    ]);
+    const rainShare = precipitation?.mean ?? 0;
     const rain = combine(models((model) => at('precipitation', model, index)));
     const humidity = combine([
       ...models((model) => at('relative_humidity_2m', model, index)),
@@ -258,7 +262,10 @@ export function buildNight(forecast, astro, now = new Date(), options = {}) {
       time,
       cloud: Math.round(cloud.mean),
       layers,
+      hasCloudLayers: layerMeans.every(Number.isFinite),
       rainShare,
+      hasPrecipitation: precipitation !== null,
+      humidity: humidity?.mean ?? null,
       rain: rain ? rain.mean : 0,
       temperature: temperature ? Math.round(temperature.mean) : null,
       moonlight,
@@ -271,6 +278,7 @@ export function buildNight(forecast, astro, now = new Date(), options = {}) {
   });
   return {
     ...night,
+    ...(chartStart == null ? {} : { chartStart }),
     until,
     hours,
     moon: moonIllumination((night.start + night.end) / 2),

@@ -1,11 +1,30 @@
 import { ContentView } from '../views/ContentView.js';
 import { HelpView } from '../views/HelpView.js';
 import { CameraMonitorView } from '../views/CameraMonitorView.js';
-import { update, reply, defer } from '../interactions/responses.js';
+import { WeatherView, weatherDurations } from '../views/WeatherView.js';
+import { update, reply, defer, deferUpdate } from '../interactions/responses.js';
 
 export class SetupCommand {
-  constructor(database, monitor, discord, access, views, fetchCommand, cameraMonitor = null) {
-    Object.assign(this, { database, monitor, discord, access, views, fetchCommand, cameraMonitor });
+  constructor(
+    database,
+    monitor,
+    discord,
+    access,
+    views,
+    fetchCommand,
+    cameraMonitor = null,
+    weatherPosts = null,
+  ) {
+    Object.assign(this, {
+      database,
+      monitor,
+      discord,
+      access,
+      views,
+      fetchCommand,
+      cameraMonitor,
+      weatherPosts,
+    });
   }
 
   camera(interaction, action) {
@@ -40,6 +59,48 @@ export class SetupCommand {
     return reply('Nieznane polecenie. Użyj /setup.');
   }
 
+  weather(interaction, action) {
+    const guild = interaction.guild_id;
+    const render = () => WeatherView.render(interaction, this.database.weatherPost(guild));
+    if (!this.weatherPosts?.forecast)
+      return reply('Prognoza nieba nie jest jeszcze skonfigurowana.');
+    if (action === 'weather') return render();
+    if (['weather-test-update', 'weather-test-alert', 'weather-test-remove'].includes(action)) {
+      return deferUpdate(async () => {
+        let feedback;
+        try {
+          feedback = await this.weatherPosts.test(guild, action, interaction.id);
+        } catch (error) {
+          console.error('Weather test failed.', error.name, error.status ?? '');
+          feedback = 'Test nie powiódł się. Sprawdź dostęp do kanału lub spróbuj ponownie.';
+        }
+        const { flags, ...data } = render().data;
+        return { ...data, content: `${data.content}\n\n${feedback}` };
+      });
+    }
+    if (action === 'weather-channel') {
+      return defer(async () => {
+        const channel = interaction.data.values?.[0];
+        if (!/^\d+$/.test(channel || '')) throw new Error('Nieprawidłowy kanał.');
+        await this.discord.validateChannel(guild, channel);
+        this.database.configureWeatherPost(guild, { channel });
+        return render().data;
+      });
+    }
+    if (action === 'weather-duration') {
+      const duration = Number(interaction.data.values?.[0]);
+      if (!weatherDurations.includes(duration)) throw new Error('Nieprawidłowa długość okna.');
+      this.database.configureWeatherPost(guild, { duration });
+    } else if (action === 'weather-alerts-on' || action === 'weather-alerts-off') {
+      this.database.configureWeatherPost(guild, { alerts: action === 'weather-alerts-on' ? 1 : 0 });
+    } else if (action === 'weather-off') {
+      this.database.configureWeatherPost(guild, { channel: null });
+    } else {
+      return reply('Nieznane polecenie. Użyj /setup.');
+    }
+    return update(render());
+  }
+
   execute(interaction) {
     return this.views.menu(interaction);
   }
@@ -49,6 +110,7 @@ export class SetupCommand {
     if (kind !== 'setup' || owner !== interaction.member.user.id)
       throw new Error('Otwórz własny panel przez /setup.');
     if (action === 'forum') return this.views.panel(interaction);
+    if (action?.startsWith('weather')) return this.weather(interaction, action);
     if (action?.startsWith('allsky')) return this.camera(interaction, action);
     if (action === 'help') return HelpView.render(interaction);
     if (action === 'menu') return this.views.menu(interaction);

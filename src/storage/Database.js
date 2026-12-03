@@ -27,6 +27,11 @@ export class Database {
     `);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS camera_settings(guild TEXT PRIMARY KEY,channel TEXT,interval INTEGER NOT NULL DEFAULT 360);
+      CREATE TABLE IF NOT EXISTS weather_posts(
+        guild TEXT PRIMARY KEY, channel TEXT, alerts INTEGER NOT NULL DEFAULT 1,
+        duration INTEGER NOT NULL DEFAULT 4,
+        state TEXT NOT NULL DEFAULT '{}'
+      );
       CREATE TABLE IF NOT EXISTS weather_cache(key TEXT PRIMARY KEY,fetched INTEGER NOT NULL,body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS camera_status(guild TEXT,camera TEXT,state TEXT,since TEXT,checked TEXT,next_check INTEGER,reason TEXT,channel TEXT,message TEXT,dismissed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(guild,camera));
     `);
@@ -189,6 +194,37 @@ export class Database {
         'INSERT INTO deliveries VALUES(?,?,?,?) ON CONFLICT(guild,post) DO UPDATE SET sent=excluded.sent',
       )
       .run(guild, String(post), nonce, new Date().toISOString());
+  }
+  weatherPost(guild) {
+    return (
+      this.db.prepare('SELECT * FROM weather_posts WHERE guild=?').get(guild) || {
+        guild,
+        channel: null,
+        alerts: 1,
+        duration: 4,
+        state: '{}',
+      }
+    );
+  }
+  weatherPosts() {
+    return this.db.prepare('SELECT * FROM weather_posts').all();
+  }
+  configureWeatherPost(guild, settings) {
+    const row = { ...this.weatherPost(guild), ...settings };
+    this.db
+      .prepare(
+        `
+      INSERT INTO weather_posts(guild, channel, alerts, duration) VALUES(?,?,?,?)
+      ON CONFLICT(guild) DO UPDATE SET channel=excluded.channel, alerts=excluded.alerts,
+        duration=excluded.duration
+    `,
+      )
+      .run(guild, row.channel, row.alerts, row.duration);
+  }
+  saveWeatherPostState(guild, state) {
+    this.db
+      .prepare('UPDATE weather_posts SET state=? WHERE guild=?')
+      .run(JSON.stringify(state), guild);
   }
   weatherCache(key) {
     return this.db.prepare('SELECT fetched,body FROM weather_cache WHERE key=?').get(key);

@@ -1,4 +1,5 @@
 import { DiscordApiError } from './DiscordApiError.js';
+import { messageForm } from './messageForm.js';
 import { forumNotification } from './messages/forumNotification.js';
 import { createHash } from 'node:crypto';
 
@@ -13,17 +14,8 @@ export class DiscordApi {
     for (let attempt = 0; attempt < 4; attempt++) {
       let payload = body ? JSON.stringify(body) : undefined;
       const headers = { Authorization: `Bot ${this.token}` };
-      if (files.length) {
-        payload = new FormData();
-        payload.append('payload_json', JSON.stringify(body || {}));
-        files.forEach((file, index) =>
-          payload.append(
-            `files[${index}]`,
-            new Blob([file.data], { type: file.contentType }),
-            file.name,
-          ),
-        );
-      } else headers['Content-Type'] = 'application/json';
+      if (files.length) payload = messageForm(body || {}, files);
+      else headers['Content-Type'] = 'application/json';
       const response = await fetch(`${this.baseUrl}/${path}`, {
         method,
         headers,

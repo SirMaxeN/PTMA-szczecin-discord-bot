@@ -24,6 +24,12 @@ export class SetupViews {
           },
           {
             type: 2,
+            style: 1,
+            label: 'Prognoza obserwacyjna',
+            custom_id: `setup:${interaction.member.user.id}:weather`,
+          },
+          {
+            type: 2,
             style: 2,
             label: 'Pomoc',
             custom_id: `setup:${interaction.member.user.id}:help`,

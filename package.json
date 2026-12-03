@@ -17,13 +17,15 @@
     "build:activity": "node scripts/build-activity.js"
   },
   "dependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "astronomy-engine": "2.1.19",
     "cheerio": "1.1.2",
     "tough-cookie": "6.0.0"
   },
   "devDependencies": {
-    "esbuild": "0.28.2",
-    "prettier": "3.9.10",
     "@discord/embedded-app-sdk": "2.5.0",
-    "hls.js": "1.7.4"
+    "esbuild": "0.28.2",
+    "hls.js": "1.7.4",
+    "prettier": "3.9.10"
   }
 }

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { createPublicKey, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { messageForm } from '../discord/messageForm.js';
 
 export class InteractionServer {
   constructor(publicKey, applicationId, commands, activityHttp = null) {
@@ -99,15 +100,28 @@ export class InteractionServer {
             allowed_mentions: { parse: [] },
           };
         }
-        const response = await fetch(
-          `${this.apiBaseUrl}/webhooks/${this.applicationId}/${i.token}/messages/@original`,
-          {
-            method: data === null ? 'DELETE' : 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            ...(data === null ? {} : { body: JSON.stringify(data) }),
-            signal: AbortSignal.timeout(15000),
-          },
-        );
+        const url = `${this.apiBaseUrl}/webhooks/${this.applicationId}/${i.token}/messages/@original`;
+        if (data?.files?.length) {
+          const { files, fallback, ...payload } = data;
+          try {
+            const upload = await fetch(url, {
+              method: 'PATCH',
+              body: messageForm(payload, files),
+              signal: AbortSignal.timeout(15000),
+            });
+            if (upload.ok) return;
+            console.error('Deferred attachment delivery failed:', upload.status);
+          } catch {
+            console.error('Deferred attachment delivery failed.');
+          }
+          data = { ...fallback, embeds: [], attachments: [] };
+        }
+        const response = await fetch(url, {
+          method: data === null ? 'DELETE' : 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          ...(data === null ? {} : { body: JSON.stringify(data) }),
+          signal: AbortSignal.timeout(15000),
+        });
         if (!response.ok) console.error('Deferred response delivery failed:', response.status);
       }
     } catch {

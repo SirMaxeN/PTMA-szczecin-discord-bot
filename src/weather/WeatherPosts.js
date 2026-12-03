@@ -1,0 +1,350 @@
+import { randomInt, randomUUID } from 'node:crypto';
+import { renderSkyChartPng } from '../discord/messages/skyChart.js';
+import { skyForecastChartMessage, skyForecastMessage } from '../discord/messages/skyForecast.js';
+
+const hour = 3600;
+const interval = 3 * hour;
+const silent = 4096;
+const clock = new Intl.DateTimeFormat('pl-PL', {
+  timeZone: 'Europe/Warsaw',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+export function goodWeatherWindow(night, minimum, now, current) {
+  let start;
+  let previous;
+  let best;
+  const overlap = (window) =>
+    current && window
+      ? Math.max(0, Math.min(window.end, current.end) - Math.max(window.start, current.start))
+      : 0;
+  for (const slot of night.hours) {
+    const end = slot.time + hour;
+    if (slot.daylight || !(slot.score >= 4) || slot.time < night.start || end > night.end) {
+      start = previous = undefined;
+      continue;
+    }
+    if (slot.time !== previous) start = slot.time;
+    previous = end;
+    const length = (end - start) / hour;
+    if (end <= now || length < minimum) continue;
+    const candidate = { start, end, length };
+    if (
+      !best ||
+      length > best.length ||
+      (length === best.length && overlap(candidate) > overlap(best))
+    )
+      best = candidate;
+  }
+  return best;
+}
+
+function testWeatherWindow(night, duration) {
+  const available = night.hours.filter(
+    (slot) =>
+      !slot.daylight &&
+      Number.isFinite(slot.score) &&
+      slot.time >= night.start &&
+      slot.time + hour <= night.end,
+  );
+  for (let length = Math.min(duration, available.length); length > 0; length--) {
+    const starts = available.filter(
+      (slot, index) => available[index + length - 1]?.time === slot.time + (length - 1) * hour,
+    );
+    if (starts.length) {
+      const start = starts[randomInt(starts.length)].time;
+      return { start, end: start + length * hour, length, test: true };
+    }
+  }
+  return null;
+}
+
+const calendar = new Intl.DateTimeFormat('pl-PL', {
+  timeZone: 'Europe/Warsaw',
+  day: 'numeric',
+  month: 'long',
+});
+
+async function weatherAlertMessage(night, window) {
+  const start = new Date(window.start * 1000);
+  const end = new Date(window.end * 1000);
+  const startDay = calendar.format(start);
+  const endDay = calendar.format(end);
+  const range = `${startDay}, ${clock.format(start)} – ${startDay === endDay ? '' : `${endDay}, `}${clock.format(end)}`;
+  const content = window.test
+    ? `**Testowy alert pogodowy · ${night.place}**\n${range} · wylosowany fragment aktualnej prognozy (${window.length} godz.).`
+    : `**Prognoza zapowiada dobre warunki do obserwacji · ${night.place}**\n${range} · ${window.length} godz. z oceną 4–5/5.`;
+  const payload = { content, allowed_mentions: { parse: [] }, embeds: [], attachments: [] };
+  try {
+    const name = 'okno-obserwacyjne.png';
+    const data = await renderSkyChartPng(night, null, window);
+    payload.embeds = [{ image: { url: `attachment://${name}` } }];
+    payload.attachments = [
+      { id: 0, filename: name, description: 'Godzinowa prognoza dla okna obserwacyjnego' },
+    ];
+    return { payload, files: [{ name, contentType: 'image/png', data }] };
+  } catch (error) {
+    console.error('Weather alert chart could not be rendered.', error.name);
+    return { payload, files: [] };
+  }
+}
+
+export class WeatherPosts {
+  constructor(database, discord, forecast) {
+    Object.assign(this, { database, discord, forecast });
+  }
+
+  async remove(message) {
+    try {
+      await this.discord.request(`channels/${message.channel}/messages/${message.id}`, 'DELETE');
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
+
+  async card(settings, state, night, slot, { editOnly = false } = {}) {
+    const fallback = skyForecastMessage(night);
+    const { flags, ...text } = fallback;
+    let payload = { ...text, embeds: [], attachments: [] };
+    let files = [];
+    try {
+      const chart = await renderSkyChartPng(night, null);
+      const message = skyForecastChartMessage(night, chart, fallback);
+      const { files: attachments, fallback: _, ...body } = message;
+      payload = body;
+      files = attachments;
+    } catch (error) {
+      console.error('Scheduled forecast chart could not be rendered.', error.name);
+    }
+    payload.components = [
+      {
+        type: 1,
+        components: [
+          {
+            type: 2,
+            style: 2,
+            custom_id: 'sky:open',
+            label: 'Pokaż prognozę na 24 h od teraz · tylko dla Ciebie',
+          },
+        ],
+      },
+    ];
+    const route = `channels/${settings.channel}/messages`;
+    if (state.card?.channel === settings.channel) {
+      try {
+        await this.discord.request(`${route}/${state.card.id}`, 'PATCH', payload, files);
+        state.cardFetchedAt = night.forecastFetchedAt;
+        return;
+      } catch (error) {
+        if (error.status !== 404 || error.code !== 10008) throw error;
+        if (editOnly) {
+          state.card = null;
+          return;
+        }
+      }
+    }
+    if (editOnly) return;
+    const nonce = this.discord.nonce(settings.guild, `forecast:${settings.channel}:${slot}`);
+    const created = await this.discord.request(
+      route,
+      'POST',
+      { ...payload, flags: silent, nonce, enforce_nonce: true },
+      files,
+    );
+    if (state.card && state.card.channel !== settings.channel) state.oldCard = state.card;
+    state.card = { channel: settings.channel, id: created.id };
+    state.cardFetchedAt = night.forecastFetchedAt;
+  }
+
+  async syncCard(guild, night) {
+    if (!night || night.forecastStale || !Number.isFinite(night.forecastFetchedAt)) return;
+    const owner = randomUUID();
+    const lock = 'weather-posts';
+    if (!this.database.acquire(lock, owner)) return;
+    try {
+      const settings = this.database.weatherPost(guild);
+      const state = JSON.parse(settings.state);
+      if (
+        !settings.channel ||
+        state.card?.channel !== settings.channel ||
+        state.cardFetchedAt >= night.forecastFetchedAt
+      )
+        return;
+      await this.card(settings, state, night, null, { editOnly: true });
+      this.database.saveWeatherPostState(guild, state);
+    } finally {
+      this.database.release(lock, owner);
+    }
+  }
+
+  async alert(settings, state, night, now, save) {
+    if (!settings.alerts) return;
+    const current = state.alert?.night === night.start ? state.alert : null;
+    const window = goodWeatherWindow(night, settings.duration, now, current);
+    if (state.alert && (state.alert.night !== night.start || !window)) {
+      await this.remove(state.alert);
+      state.alert = null;
+      save();
+    }
+    if (!window) return;
+    if (
+      state.alert?.start === window.start &&
+      state.alert.end === window.end &&
+      state.alert.forecastFetchedAt === (night.forecastFetchedAt ?? null)
+    )
+      return;
+    if (!state.alert && state.alertedNight === night.start) return;
+    const { payload, files } = await weatherAlertMessage(night, window);
+    const route = `channels/${settings.channel}/messages`;
+    const details = {
+      start: window.start,
+      end: window.end,
+      forecastFetchedAt: night.forecastFetchedAt ?? null,
+    };
+    if (state.alert) {
+      try {
+        await this.discord.request(`${route}/${state.alert.id}`, 'PATCH', payload, files);
+        Object.assign(state.alert, details);
+      } catch (error) {
+        if (error.status !== 404 || error.code !== 10008) throw error;
+        state.alert = null;
+      }
+      save();
+      return;
+    }
+    const nonce = this.discord.nonce(settings.guild, `good-weather:${night.start}`);
+    const message = await this.discord.request(
+      route,
+      'POST',
+      { ...payload, nonce, enforce_nonce: true },
+      files,
+    );
+    state.alertedNight = night.start;
+    state.alert = {
+      channel: settings.channel,
+      id: message.id,
+      night: night.start,
+      ...details,
+    };
+    save();
+  }
+
+  async test(guild, action, interactionId, date = new Date()) {
+    const owner = randomUUID();
+    const lock = 'weather-posts';
+    if (!this.database.acquire(lock, owner)) return 'Trwa aktualizacja pogody. Spróbuj za chwilę.';
+    try {
+      const settings = this.database.weatherPost(guild);
+      const state = JSON.parse(settings.state);
+      const save = () => this.database.saveWeatherPostState(guild, state);
+      if (action === 'weather-test-remove') {
+        if (!state.testAlert) return 'Nie ma alertu testowego do usunięcia.';
+        await this.remove(state.testAlert);
+        state.testAlert = null;
+        save();
+        return 'Usunięto alert testowy.';
+      }
+      if (!settings.channel) return 'Najpierw wybierz kanał prognozy.';
+      if (action === 'weather-test-alert') {
+        if (state.testAlert) {
+          const existing = await this.discord.optional(
+            `channels/${state.testAlert.channel}/messages/${state.testAlert.id}`,
+          );
+          if (existing) return 'Alert testowy już istnieje. Możesz go usunąć poniżej.';
+        }
+        const night = await this.forecast.night(date);
+        if (night.forecastStale) return 'Aktualna prognoza jest niedostępna.';
+        const window = testWeatherWindow(night, settings.duration);
+        if (!window) return 'Prognoza nie zawiera godzin do użycia w alercie testowym.';
+        const { payload, files } = await weatherAlertMessage(night, window);
+        const message = await this.discord.request(
+          `channels/${settings.channel}/messages`,
+          'POST',
+          {
+            ...payload,
+            nonce: this.discord.nonce(guild, `weather-test:${interactionId}`),
+            enforce_nonce: true,
+          },
+          files,
+        );
+        state.testAlert = { channel: settings.channel, id: message.id };
+        save();
+        return 'Wysłano alert testowy.';
+      }
+      const now = Math.floor(date.getTime() / 1000);
+      const night = await this.forecast.night(date);
+      if (night.forecastStale)
+        return 'Źródło pogody jest niedostępne. Zachowano poprzednią prognozę.';
+      await this.card(settings, state, night, Math.floor(now / interval));
+      state.cardUpdated = now;
+      save();
+      return 'Zaktualizowano post z prognozą.';
+    } finally {
+      this.database.release(lock, owner);
+    }
+  }
+
+  async run(date = new Date()) {
+    const owner = randomUUID();
+    const lock = 'weather-posts';
+    if (!this.database.acquire(lock, owner)) return;
+    try {
+      const now = Math.floor(date.getTime() / 1000);
+      const slot = Math.floor(now / interval);
+      let forecast;
+      for (const settings of this.database.weatherPosts()) {
+        const state = JSON.parse(settings.state);
+        const save = () => this.database.saveWeatherPostState(settings.guild, state);
+        try {
+          if (
+            state.alert &&
+            (!settings.alerts || settings.channel !== state.alert.channel || state.alert.end <= now)
+          ) {
+            await this.remove(state.alert);
+            state.alert = null;
+            save();
+          }
+          if (state.oldCard) {
+            await this.remove(state.oldCard);
+            state.oldCard = null;
+            save();
+          }
+          if (!settings.channel || !this.forecast) continue;
+          const config = [settings.channel, settings.alerts, settings.duration].join(':');
+          const cardDue =
+            state.card?.channel !== settings.channel || !(state.cardUpdated + interval > now);
+          if (
+            state.config === config &&
+            ((!cardDue && state.nextUpdate > now) || state.retry > now)
+          )
+            continue;
+          if (state.config !== config) state.nextUpdate = null;
+          state.config = config;
+          state.retry = now + 15 * 60;
+          save();
+          forecast ??= this.forecast.night(date);
+          const night = await forecast;
+          if (night.forecastStale) continue;
+          if (cardDue) {
+            await this.card(settings, state, night, slot);
+            state.cardUpdated = now;
+            save();
+          }
+          if (state.oldCard) {
+            await this.remove(state.oldCard);
+            state.oldCard = null;
+            save();
+          }
+          await this.alert(settings, state, night, now, save);
+          state.nextUpdate = now + interval;
+          save();
+        } catch (error) {
+          console.error('Scheduled weather update failed.', error.name, error.status ?? '');
+        }
+      }
+    } finally {
+      this.database.release(lock, owner);
+    }
+  }
+}

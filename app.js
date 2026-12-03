@@ -32,6 +32,11 @@ function schedule() {
     } catch {
       console.error('Camera check failed.');
     }
+    try {
+      await app.weatherPosts.run();
+    } catch {
+      console.error('Weather maintenance failed.');
+    }
     schedule();
   }, delay);
   timer.unref();

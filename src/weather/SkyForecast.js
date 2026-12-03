@@ -1,17 +1,22 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { observingWindows } from './observingWindows.js';
 import { HOURLY, MODELS, buildNight } from './nightForecast.js';
-import { parseMeteoblue, parseTomorrow } from './sources.js';
+import { parseMeteoblue } from './sources.js';
 
 const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
 const SEVEN_TIMER = 'https://www.7timer.info/bin/astro.php';
 const METEOBLUE = 'https://my.meteoblue.com/packages/';
-const TOMORROW = 'https://api.tomorrow.io/v4/weather/forecast';
+const minute = 60000;
+const forecastMinutes = 180;
+const seeingMinutes = 360;
+const meteoblueMinutes = 480;
 
 /**
  * Fetches the multi-model forecast, the keyed providers and seeing for one place
  * and caches the raw responses in SQLite, so the HTTP process and cron share one
- * copy. Budgets with the defaults: Open-Meteo about eleven weighted calls per
- * hourly refresh (~264/day of the free 10,000), meteoblue one call every 8 hours
- * (~1,100/year), Tomorrow.io one call an hour (24/day of the free 500).
+ * copy. Normal traffic is capped at eight Open-Meteo refreshes, four 7Timer!
+ * refreshes, and three meteoblue refreshes per day for the configured location.
  */
 export class SkyForecast {
   constructor(
@@ -20,49 +25,77 @@ export class SkyForecast {
       latitude,
       longitude,
       place,
-      cacheMinutes = 60,
+      cacheMinutes = forecastMinutes,
       meteoblue = {},
-      tomorrow = {},
       fetch: fetchImpl = fetch,
     },
   ) {
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
       throw new Error('Configure SKY_LATITUDE and SKY_LONGITUDE.');
     Object.assign(this, { database, latitude, longitude, place, fetchImpl });
-    this.cacheMinutes = Math.max(15, cacheMinutes || 60);
+    this.cacheMinutes = Math.max(forecastMinutes, cacheMinutes || forecastMinutes);
     this.meteoblue = meteoblue.key
       ? {
           key: meteoblue.key,
           packages: meteoblue.packages || 'clouds-3h',
-          cacheMinutes: Math.max(60, meteoblue.cacheMinutes || 480),
+          attributionUrl: meteoblue.attributionUrl,
+          cacheMinutes: Math.max(meteoblueMinutes, meteoblue.cacheMinutes || meteoblueMinutes),
         }
-      : null;
-    this.tomorrow = tomorrow.key
-      ? { key: tomorrow.key, cacheMinutes: Math.max(30, tomorrow.cacheMinutes || 60) }
       : null;
   }
 
   /**
    * `key` never holds an API key: it is the request URL without credentials.
-   * A stale copy is kept for up to twice the cache time (at least 6 hours).
+   * Reuse the last available copy on failure for at least 12 hours from fetch.
    */
-  async json(key, url, cacheMinutes = this.cacheMinutes) {
-    const cached = this.database.weatherCache(key);
-    const age = cached ? Date.now() - cached.fetched : Infinity;
-    if (age < cacheMinutes * 60000) return JSON.parse(cached.body);
+  async json(key, url, cacheMinutes = this.cacheMinutes, onRefresh) {
+    const age = (entry) => (entry ? Date.now() - entry.fetched : Infinity);
+    const fresh = (entry) => age(entry) < cacheMinutes * minute;
+    const usable = (entry) => age(entry) < Math.max(720, 2 * cacheMinutes) * minute;
+    const cooldown = () => age(this.database.weatherCache(`${key}#retry`)) < 60 * minute;
+    const unavailable = () => new Error('Weather provider temporarily unavailable.');
+    const lock = `weather-source:${key}`;
+    const owner = randomUUID();
+    const deadline = Date.now() + 21000;
+    let cached = this.database.weatherCache(key);
+    if (fresh(cached)) return JSON.parse(cached.body);
+    if (cooldown()) {
+      if (usable(cached)) return JSON.parse(cached.body);
+      throw unavailable();
+    }
+    while (!this.database.acquire(lock, owner, 30000)) {
+      if (usable(cached)) return JSON.parse(cached.body);
+      if (Date.now() >= deadline || cooldown()) throw unavailable();
+      await delay(250);
+      cached = this.database.weatherCache(key);
+      if (fresh(cached)) return JSON.parse(cached.body);
+    }
     try {
-      const response = await this.fetchImpl(url, {
-        headers: { 'User-Agent': 'PTMA-Discord-Sky-Forecast', Accept: 'application/json' },
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await response.text();
-      JSON.parse(body);
-      this.database.saveWeatherCache(key, body);
-      return JSON.parse(body);
-    } catch (error) {
-      if (age < Math.max(6 * 60, 2 * cacheMinutes) * 60000) return JSON.parse(cached.body);
-      throw error;
+      cached = this.database.weatherCache(key);
+      if (fresh(cached)) return JSON.parse(cached.body);
+      if (cooldown()) {
+        if (usable(cached)) return JSON.parse(cached.body);
+        throw unavailable();
+      }
+      let payload;
+      try {
+        const response = await this.fetchImpl(url, {
+          headers: { 'User-Agent': 'PTMA-Discord-Sky-Forecast', Accept: 'application/json' },
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const body = await response.text();
+        payload = JSON.parse(body);
+        this.database.saveWeatherCache(key, body);
+      } catch (error) {
+        this.database.saveWeatherCache(`${key}#retry`, '{}');
+        if (usable(cached)) return JSON.parse(cached.body);
+        throw error;
+      }
+      onRefresh?.();
+      return payload;
+    } finally {
+      this.database.release(lock, owner);
     }
   }
 
@@ -90,19 +123,7 @@ export class SkyForecast {
     );
   }
 
-  tomorrowSource() {
-    const { key, cacheMinutes } = this.tomorrow;
-    const base = `${TOMORROW}?${new URLSearchParams({
-      location: `${this.latitude.toFixed(4)},${this.longitude.toFixed(4)}`,
-      timesteps: '1h',
-      units: 'metric',
-    })}`;
-    return this.json(base, `${base}&apikey=${encodeURIComponent(key)}`, cacheMinutes).then(
-      parseTomorrow,
-    );
-  }
-
-  async night(now = new Date()) {
+  async load() {
     const forecastUrl = `${OPEN_METEO}?${new URLSearchParams({
       latitude: this.latitude.toFixed(4),
       longitude: this.longitude.toFixed(4),
@@ -123,25 +144,53 @@ export class SkyForecast {
       tzshift: '0',
     })}`;
     // The full URL is the cache key, so a changed query never reuses old data.
-    const [forecast, astro, meteoblue, tomorrow] = await Promise.all([
-      this.json(forecastUrl, forecastUrl),
-      this.optional(() => this.json(astroUrl, astroUrl)),
+    let refreshed = false;
+    const [forecast, astro, meteoblue] = await Promise.all([
+      this.json(forecastUrl, forecastUrl, this.cacheMinutes, () => {
+        refreshed = true;
+      }),
+      this.optional(() =>
+        this.json(astroUrl, astroUrl, Math.max(seeingMinutes, this.cacheMinutes)),
+      ),
       this.meteoblue ? this.optional(() => this.meteoblueSource()) : null,
-      this.tomorrow ? this.optional(() => this.tomorrowSource()) : null,
     ]);
     // Multi-model daily values arrive per model; any model's sunrise/sunset will do.
     const pick = (name) =>
       forecast.daily?.[name] ||
       Object.entries(forecast.daily || {}).find(([key]) => key.startsWith(`${name}_`))?.[1];
     const daily = { sunrise: pick('sunrise'), sunset: pick('sunset') };
+    const fetched = this.database.weatherCache(forecastUrl)?.fetched;
+    return { forecast: { ...forecast, daily }, astro, meteoblue, fetched, refreshed };
+  }
+
+  build({ forecast, astro, meteoblue, fetched }, now, chartStart) {
+    const night = buildNight(forecast, astro, now, {
+      sources: meteoblue ? [meteoblue] : [],
+      latitude: this.latitude,
+      longitude: this.longitude,
+      chartStart,
+    });
     return {
       place: this.place,
+      forecastFetchedAt: fetched,
+      forecastStale: Date.now() - (fetched ?? 0) >= this.cacheMinutes * 60000,
       seeing: !!astro,
-      ...buildNight({ ...forecast, daily }, astro, now, {
-        sources: [meteoblue, tomorrow].filter(Boolean),
-        latitude: this.latitude,
-        longitude: this.longitude,
-      }),
+      meteoblueAttributionUrl: meteoblue ? this.meteoblue.attributionUrl : undefined,
+      ...night,
+      observingWindows: observingWindows(night, this.latitude, this.longitude),
+    };
+  }
+
+  async night(now = new Date()) {
+    return this.build(await this.load(), now);
+  }
+
+  async views(now = new Date()) {
+    const data = await this.load();
+    const chartStart = Math.floor(now.getTime() / 3600000) * 3600;
+    return {
+      rolling: this.build(data, now, chartStart),
+      refreshedNight: data.refreshed ? this.build(data, now) : null,
     };
   }
 }

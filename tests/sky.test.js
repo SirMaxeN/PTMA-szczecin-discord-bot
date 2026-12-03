@@ -11,15 +11,119 @@ import {
   selectNight,
   moonAltitude,
 } from '../src/weather/nightForecast.js';
-import { SOURCE_WEIGHTS, parseMeteoblue, parseTomorrow, valueAt } from '../src/weather/sources.js';
+import { parseMeteoblue, valueAt } from '../src/weather/sources.js';
 import { SkyForecast } from '../src/weather/SkyForecast.js';
+import { observingConditions, observingWindows } from '../src/weather/observingWindows.js';
 import { skyForecastMessage } from '../src/discord/messages/skyForecast.js';
+import { renderSkyChart } from '../src/discord/messages/skyChart.js';
 import { Commands } from '../src/discord/Commands.js';
+import { Database } from '../src/storage/Database.js';
 
 const H = 3600;
 const day0 = Date.UTC(2026, 11, 1) / 1000; // 1 Dec 2026 00:00 UTC
 const sunset = (day) => day0 + day * 86400 + 15 * H; // 15:00 UTC
 const sunrise = (day) => day0 + day * 86400 + 7 * H; // 07:00 UTC
+
+const clearObservingWeather = {
+  layers: [2, 2, 5],
+  seeing: 4,
+  humidity: 70,
+  hasCloudLayers: true,
+  hasPrecipitation: true,
+  rainShare: 0,
+};
+
+test('daylight can show the Moon and a favorable Sun, while cloud cover suppresses the solar row', () => {
+  const calculate = (day, highCloud) => {
+    const first = Date.UTC(2026, 11, day, 14) / 1000;
+    const end = first + 17 * H;
+    const hours = Array.from({ length: 24 }, (_, index) => ({
+      ...clearObservingWeather,
+      time: first + index * H,
+      layers: [2, 2, index >= 17 ? highCloud : 5],
+      daylight: index >= 17,
+    }));
+    return { start: first + 45 * 60, end, hours, place: 'Szczecin' };
+  };
+  const clear = calculate(3, 5);
+  const windows = observingWindows(clear, 53.43, 14.55);
+  assert.ok(windows.moon.some((window) => window.end > clear.end && !window.blocked));
+  assert.ok(windows.solar.length > 0);
+  assert.ok(
+    windows.solar.every(
+      (window) => window.start >= clear.end && !window.conditional && !window.blocked,
+    ),
+  );
+  assert.ok(
+    windows.planets.every((planet) => planet.windows.every((window) => window.end <= clear.end)),
+  );
+  assert.match(
+    renderSkyChart({ ...clear, observingWindows: windows }, null),
+    /filtr słoneczny na przodzie optyki/,
+  );
+
+  const cloudy = calculate(3, 50);
+  const cloudyWindows = observingWindows(cloudy, 53.43, 14.55);
+  assert.deepEqual(cloudyWindows.solar, []);
+  assert.ok(cloudyWindows.moon.some((window) => window.end > cloudy.end && window.conditional));
+  assert.doesNotMatch(
+    renderSkyChart({ ...cloudy, observingWindows: cloudyWindows }, null),
+    /filtr słoneczny/,
+  );
+
+  const newMoon = observingWindows(calculate(9, 5), 53.43, 14.55);
+  assert.deepEqual(newMoon.moon, []);
+  assert.ok(newMoon.solar.length > 0);
+});
+
+test('high clouds and poor seeing affect visual detail and deep sky independently', () => {
+  const highCloud = observingConditions({ ...clearObservingWeather, layers: [3, 5, 65] }, -22, 0);
+  assert.equal(highCloud.visual.conditional, true);
+  assert.equal(highCloud.deepSky, null);
+  assert.equal(highCloud.imaging, null);
+  const poorSeeing = observingConditions({ ...clearObservingWeather, seeing: 1 }, -22, 0);
+  assert.equal(poorSeeing.visual.conditional, true);
+  assert.equal(poorSeeing.deepSky.conditional, false);
+  assert.deepEqual(
+    observingConditions({ ...clearObservingWeather, hasCloudLayers: false }, -22, 0),
+    {},
+  );
+});
+
+test('Szczecin observing windows account for lunar phase, darkness and visible planets', () => {
+  const calculate = (day, weather = clearObservingWeather) => {
+    const start = Date.UTC(2026, 11, day, 15) / 1000;
+    const hours = Array.from({ length: 16 }, (_, index) => ({
+      ...weather,
+      time: start + index * H,
+    }));
+    return observingWindows({ start, end: start + 16 * H, hours }, 53.43, 14.55);
+  };
+  const newMoon = calculate(9);
+  assert.equal(newMoon.phaseIcon, 'newMoon');
+  assert.equal(newMoon.moonWarning, false);
+  assert.deepEqual(newMoon.moon, []);
+  assert.ok(newMoon.imaging.length > 0);
+  assert.ok(newMoon.planets.some(({ name }) => name === 'Saturn'));
+  const mercury = newMoon.planets.find(({ name }) => name === 'Merkury');
+  assert.ok(mercury.windows.every((window) => window.blocked));
+  const overcast = calculate(9, { ...clearObservingWeather, layers: [100, 100, 100] });
+  assert.ok(
+    overcast.planets
+      .find(({ name }) => name === 'Saturn')
+      .windows.every((window) => window.blocked),
+  );
+  const missing = calculate(9, { ...clearObservingWeather, hasCloudLayers: false });
+  assert.ok(
+    missing.planets.find(({ name }) => name === 'Saturn').windows.some((window) => window.unknown),
+  );
+  const fullMoon = calculate(24);
+  assert.equal(fullMoon.phaseIcon, 'fullMoon');
+  assert.equal(fullMoon.moonWarning, true);
+  assert.ok(fullMoon.moon.length > 0);
+  assert.ok(fullMoon.deepSky.some(({ conditional }) => conditional));
+  assert.deepEqual(fullMoon.imaging, []);
+});
 
 /** Synthetic multi-model forecast: every model reports the given values per hour. */
 function forecast(cloudAt, rainAt = () => 0, humidityAt = () => 70) {
@@ -163,47 +267,39 @@ function meteoblueBody(low) {
   };
 }
 
-test('meteoblue and Tomorrow.io are averaged in, meteoblue weighted most', () => {
+test('all available weather models are averaged with the highest weight for meteoblue', () => {
   const now = new Date((day0 + 12 * H) * 1000);
-  const meteoblue = parseMeteoblue(meteoblueBody(100));
-  assert.equal(valueAt(meteoblue, 'low', sunset(0) + H), 100);
-  const [hour] = buildNight(
-    forecast(() => 0),
-    null,
-    now,
-    { sources: [meteoblue] },
-  ).hours;
-  const share = SOURCE_WEIGHTS.meteoblue / (SOURCE_WEIGHTS.meteoblue + 15.5);
-  assert.equal(hour.cloud, Math.round(100 * share));
-  assert.equal(hour.models, MODELS.length + 1);
-  const tomorrow = parseTomorrow({
-    timelines: {
-      hourly: Array.from({ length: 72 }, (_, index) => ({
-        time: new Date((day0 - 86400 + index * H) * 1000).toISOString(),
-        values: {
-          cloudCover: 80,
-          cloudBase: 8,
-          precipitationProbability: 100,
-          humidity: 70,
-          temperature: 20,
-        },
-      })),
+  const meteoblue = parseMeteoblue({
+    data_3h: {
+      time: [sunset(0)],
+      lowclouds: [100],
+      midclouds: [0],
+      highclouds: [0],
+      temperature: [0],
+      precipitation_probability: [0],
     },
   });
-  const [both] = buildNight(
-    forecast(() => 0),
-    null,
-    now,
-    { sources: [tomorrow] },
-  ).hours;
-  // A cloud base of 8 km is cirrus, so 80 % counts as 40 %.
-  assert.equal(
-    both.cloud,
-    Math.round((40 * SOURCE_WEIGHTS.tomorrow) / (SOURCE_WEIGHTS.tomorrow + 15.5)),
+  assert.equal(valueAt(meteoblue, 'low', sunset(0) + H), 100);
+  assert.equal(meteoblue.weight, 12);
+  const data = forecast(
+    () => 0,
+    () => 1,
   );
-  assert.equal(both.rainShare, SOURCE_WEIGHTS.tomorrow / (SOURCE_WEIGHTS.tomorrow + 15.5));
+  for (const model of MODELS)
+    data.hourly[`temperature_2m_${model}`] = data.hourly.time.map(() => 10);
+  const [hour, , fallback] = buildNight(data, null, now, { sources: [meteoblue] }).hours;
+  const meteoblueShare = 12 / (12 + 15.5);
+  assert.equal(hour.cloud, Math.round(100 * meteoblueShare));
+  assert.deepEqual(hour.layers, [Math.round(100 * meteoblueShare), 0, 0]);
+  assert.equal(hour.temperature, Math.round(10 * (1 - meteoblueShare)));
+  assert.ok(Math.abs(hour.rainShare - (1 - meteoblueShare)) < 1e-12);
+  assert.equal(hour.uncertain, true);
+  assert.equal(hour.models, MODELS.length + 1);
+  assert.equal(fallback.cloud, 0);
+  assert.equal(fallback.temperature, 10);
+  assert.equal(fallback.rainShare, 1);
+  assert.equal(fallback.models, MODELS.length);
   assert.equal(parseMeteoblue({}), null);
-  assert.equal(parseTomorrow({}), null);
 });
 
 test('temperature and moonlight columns are filled', () => {
@@ -245,9 +341,12 @@ test('message is a private table within the Discord limit', () => {
 
 test('forecast responses are cached and a stale copy covers an outage', async () => {
   const cache = new Map();
+  const locks = new Database(':memory:');
   const store = {
     weatherCache: (key) => cache.get(key),
     saveWeatherCache: (key, body) => cache.set(key, { fetched: Date.now(), body }),
+    acquire: locks.acquire.bind(locks),
+    release: locks.release.bind(locks),
   };
   let calls = 0;
   let failing = false;
@@ -260,12 +359,24 @@ test('forecast responses are cached and a stale copy covers an outage', async ()
   };
   const sky = new SkyForecast(store, { latitude: 1, longitude: 2, place: 'P', fetch: fetchImpl });
   const now = new Date((day0 + 12 * H) * 1000);
-  await sky.night(now);
-  await sky.night(now);
+  const [first, second] = await Promise.all([sky.views(now), sky.views(now)]);
+  assert.equal(first.rolling.chartStart, day0 + 12 * H);
+  assert.equal(first.rolling.hours.length, 24);
+  assert.equal(first.rolling.hours[0].time, first.rolling.chartStart);
+  assert.equal(first.rolling.hours.at(-1).time, first.rolling.chartStart + 23 * H);
+  assert.equal(first.rolling.hours[0].daylight, true);
+  assert.ok(first.refreshedNight);
+  assert.equal(second.refreshedNight, null);
+  assert.match(renderSkyChart(first.rolling, now), /24 godziny od teraz/);
+  assert.match(renderSkyChart(first.rolling, now), /Bieżąca godzina/);
   assert.equal(calls, 2);
-  for (const entry of cache.values()) entry.fetched -= 2 * H * 1000;
+  for (const entry of cache.values()) entry.fetched -= 4 * H * 1000;
   failing = true;
+  const stale = await sky.views(now);
+  assert.equal(stale.rolling.forecastStale, true);
+  assert.equal(stale.refreshedNight, null);
   assert.equal((await sky.night(now)).hours.length, 24);
+  assert.equal(calls, 3);
   assert.throws(() => new SkyForecast(store, { latitude: NaN, longitude: 2 }), /SKY_LATITUDE/);
   // Keyed providers: the key goes in the request only, never into the cache.
   cache.clear();
@@ -276,18 +387,19 @@ test('forecast responses are cached and a stale copy covers an outage', async ()
     longitude: 2,
     place: 'P',
     meteoblue: { key: 'SECRET-MB' },
-    tomorrow: { key: 'SECRET-TM' },
     fetch: async (url) => {
       requested.push(url);
-      if (url.includes('tomorrow.io')) throw new Error('down');
+      if (url.includes('my.meteoblue.com')) return new Response(JSON.stringify(meteoblueBody(14)));
       return fetchImpl(url);
     },
   });
   const night = await keyed.night(now);
-  assert.equal(requested.length, 4);
+  assert.equal(requested.length, 3);
+  assert.deepEqual(night.sources, ['meteoblue']);
   assert.ok(requested.some((url) => url.includes('apikey=SECRET-MB')));
   assert.ok([...cache.keys()].every((key) => !key.includes('SECRET')));
   assert.equal(night.hours.length, 24);
+  locks.close();
 });
 
 test('/niebo answers any member privately, only on the configured server', async () => {
@@ -300,7 +412,10 @@ test('/niebo answers any member privately, only on the configured server', async
       ),
   };
   const commands = new Commands({}, {}, {}, '1', null, {
-    night: async () => ({ ...(await forecastStub.night()), place: 'P', seeing: true }),
+    views: async () => ({
+      rolling: { ...(await forecastStub.night()), place: 'P', seeing: true },
+      refreshedNight: null,
+    }),
   });
   const member = { user: { id: 'u' }, permissions: '0', roles: [] };
   const result = await commands.handle({ type: 2, guild_id: '1', member, data: { name: 'niebo' } });

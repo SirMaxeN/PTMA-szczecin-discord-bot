@@ -10,8 +10,8 @@ import { ForumFetchCommand } from './ForumFetchCommand.js';
 export const commandDefinitions = [
   {
     name: 'niebo',
-    description: 'Sky forecast for observing: 24 hours from sunset',
-    description_localizations: { pl: 'Prognoza do obserwacji: 24 godziny od zachodu słońca' },
+    description: 'Observing weather for the next 24 hours',
+    description_localizations: { pl: 'Pogoda do obserwacji na najbliższe 24 godziny' },
     type: 1,
     contexts: [0],
     integration_types: [0],
@@ -65,8 +65,9 @@ export function createCommandRegistry(
   allowedGuild,
   cameraMonitor,
   skyForecast,
+  weatherPosts,
 ) {
-  const sky = new SkyCommand(skyForecast, allowedGuild);
+  const sky = new SkyCommand(skyForecast, allowedGuild, weatherPosts);
   const skycam = new SkycamCommand(discord);
   const access = new CommandAccess(database, allowedGuild);
   const views = new SetupViews(database, access);
@@ -79,12 +80,14 @@ export function createCommandRegistry(
     views,
     fetchCommand,
     cameraMonitor,
+    weatherPosts,
   );
   return {
     access,
     publicCommands: new Map([['niebo', (interaction) => sky.execute(interaction)]]),
     publicComponents: new Map([
       ['allsky:open', (interaction) => skycam.open(interaction, allowedGuild)],
+      ['sky:open', (interaction) => sky.execute(interaction)],
     ]),
     commands: new Map([
       ['skycam', (interaction) => skycam.execute(interaction)],

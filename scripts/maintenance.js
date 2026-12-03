@@ -13,6 +13,12 @@ try {
 } catch {
   console.error('Camera maintenance failed.');
   process.exitCode = 1;
+}
+try {
+  await app.weatherPosts.run();
+} catch {
+  console.error('Weather maintenance failed.');
+  process.exitCode = 1;
 } finally {
   app.database.close();
 }

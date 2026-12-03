@@ -14,6 +14,8 @@ $sshPort = [int]$deployment.Port
 if ($sshPort -lt 1 -or $sshPort -gt 65535 -or $remoteRoot -notmatch '^/[a-zA-Z0-9_./-]+$' -or $deployment.ActivatePath -notmatch '^/[a-zA-Z0-9_./-]+$') { throw 'Invalid deployment port or path.' }
 & npm run build:activity
 if ($LASTEXITCODE -ne 0) { throw 'Activity build failed.' }
+& npm test
+if ($LASTEXITCODE -ne 0) { throw 'Tests failed. No deployment files were uploaded.' }
 $release = 'release-' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')
 $artifactDirectory = Join-Path $projectRoot 'local-artifacts'
 New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
@@ -44,4 +46,21 @@ $remoteScript = $remoteScript.Replace('__RELEASE__', $release).Replace('__ROOT__
 # breaks the first shell line (set -e). Strip them remotely before running the script.
 $remoteScript | & ssh @sshOptions -p $sshPort $server "tr -d '\r' | sed '1s/^\(\xEF\xBB\xBF\)*//' | sh -s"
 if ($LASTEXITCODE -ne 0) { throw 'Remote deployment failed.' }
-Write-Host 'Source uploaded. Verify the exact running release before marking deployment complete.'
+Write-Host 'Source uploaded. Waiting for the running release to be verified.'
+$verified = $false
+for ($attempt = 0; $attempt -lt 24; $attempt++) {
+    try {
+        $health = Invoke-RestMethod -Uri $deployment.HealthUrl -TimeoutSec 5
+        if ($health.status -eq 'ok' -and $health.release -eq $release) {
+            $verified = $true
+            break
+        }
+    } catch {
+        # A restarting worker may fail the health check until the next attempt.
+    }
+    Start-Sleep -Seconds 4
+}
+if (!$verified) { throw "Health check did not confirm $release. Release archives were retained." }
+Write-Host "Verified running release: $release"
+& ssh @sshOptions -p $sshPort $server ". '$($deployment.ActivatePath)' && node '$remoteRoot/app/scripts/prune-releases.cjs' '$remoteRoot' '$release'"
+if ($LASTEXITCODE -ne 0) { throw "Release $release is live, but archive retention failed." }

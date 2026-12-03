@@ -1,10 +1,11 @@
 import { defer, reply } from '../interactions/responses.js';
-import { skyForecastMessage } from '../messages/skyForecast.js';
+import { renderSkyChartPng } from '../messages/skyChart.js';
+import { skyForecastChartMessage, skyForecastMessage } from '../messages/skyForecast.js';
 
 /** /niebo: a private observing forecast, available to every member of the server. */
 export class SkyCommand {
-  constructor(forecast, allowedGuild) {
-    Object.assign(this, { forecast, allowedGuild });
+  constructor(forecast, allowedGuild, weatherPosts) {
+    Object.assign(this, { forecast, allowedGuild, weatherPosts });
   }
 
   execute(interaction) {
@@ -13,7 +14,22 @@ export class SkyCommand {
     if (!this.forecast) return reply('Prognoza nieba nie jest jeszcze skonfigurowana.');
     return defer(async () => {
       try {
-        return skyForecastMessage(await this.forecast.night());
+        const now = new Date();
+        const { rolling, refreshedNight } = await this.forecast.views(now);
+        const sync =
+          refreshedNight &&
+          this.weatherPosts?.syncCard(interaction.guild_id, refreshedNight).catch(() => {
+            console.error('Public weather card could not be refreshed.');
+          });
+        const fallback = skyForecastMessage(rolling);
+        try {
+          return skyForecastChartMessage(rolling, await renderSkyChartPng(rolling, now), fallback);
+        } catch {
+          console.error('Sky forecast chart could not be rendered.');
+          return fallback;
+        } finally {
+          await sync;
+        }
       } catch {
         return {
           content: 'Nie udało się pobrać prognozy. Spróbuj za kilka minut.',

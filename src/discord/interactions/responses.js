@@ -10,3 +10,7 @@ export function update(response) {
 export function defer(complete) {
   return { response: { type: 5, data: { flags: 64 } }, complete };
 }
+
+export function deferUpdate(complete) {
+  return { response: { type: 6 }, complete };
+}

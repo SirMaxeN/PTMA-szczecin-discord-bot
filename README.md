@@ -78,7 +78,7 @@ The bot needs **View Channels**, **Send Messages**, and **Embed Links** in the s
 | `HTTP_BASE_PATH`, `PORT`                          | Route prefix and HTTP port.                                                                                                 |
 | `ACTIVITY_CAMERA_CHECK_URL`                       | HLS playlist URL to check when no camera catalog is configured.                                                             |
 | `SKY_LATITUDE`, `SKY_LONGITUDE`, `SKY_PLACE_NAME` | Location for the `/niebo` forecast.                                                                                         |
-| `SKY_CACHE_MINUTES`                               | Open-Meteo refresh interval in minutes. Defaults to 180 and has a minimum of 180.                                          |
+| `SKY_CACHE_MINUTES`                               | Open-Meteo refresh interval in minutes. Defaults to 180 and has a minimum of 180.                                           |
 | `METEOBLUE_API_KEY`                               | Optional meteoblue API key. The account terms must cover displaying forecasts to Discord members and caching raw responses. |
 | `METEOBLUE_API_ENABLED`                           | Defaults to enabled when a key is configured. Set to false to disable meteoblue.                                            |
 | `METEOBLUE_ATTRIBUTION_URL`                       | HTTPS meteoblue forecast URL for the configured location. Follow the logo and link requirements of the applicable plan.     |
@@ -101,6 +101,12 @@ The bot sees posts according to the forum account's permissions. Reading a topic
 On Windows, double-click `deploy.bat` and confirm with **Y**. It uses the project-local deployment configuration and keeps the window open so you can read the result.
 
 For the local test view, run `npm run preview:forecast` and open `local-artifacts/forecast-activity/index.html`. This file uses sample data offline. Deployments build a separate Activity entry point that loads forecast data from the server. They exclude the local preview files and generator.
+
+For the observational map prototype, save an authorised My Maps KML export as `local-artifacts/observing-map/ptma-sites.kml` and run `npm run preview:observing-map`. The prototype binds to `http://127.0.0.1:4174/`. Use `npm run preview:observing-map -- --card-only` for the PNG. The first run downloads and caches the Natural Earth basemap and the regional Light Pollution Atlas raster. Weather is synthetic. Optionally set `DARKSKYSITES_API_KEY` in the private environment for credited SQM estimates cached for the map catalog. The prototype keeps the export, raster, and point cache under the ignored `local-artifacts/` directory.
+
+The interactive map uses OpenFreeMap as its street basemap and requires no Google Cloud account or key.
+
+For the Discord map, place a reviewed site export containing site names and point coordinates in `data/observing-map/ptma-sites.kml` and enable AstroBot's Activity. The runtime exposes live Open-Meteo results and keeps the original data timestamp on fallback. In Discord, use `/setup` → **Mapa obserwacyjna** to inherit the weather channel or select a different one. Publication starts disabled. The card launches the map in the same Discord application as AllSky and the forecast. On mobile, the map requests portrait orientation while AllSky and the forecast request landscape.
 
 Copy `.deploy.example.psd1` to `.deploy.psd1`. Set your host, SSH user and port, SSH key path, application directory, Node environment path, and health check URL. `scripts/deploy.ps1` builds the Activity and runs the tests before uploading. It packages the application files, backs up the deployed code, and requests a restart. Once the health check confirms the new release, the script keeps its upload, the two preceding uploads, and the two latest rollback backups. A failed health check leaves the archives available for recovery.
 

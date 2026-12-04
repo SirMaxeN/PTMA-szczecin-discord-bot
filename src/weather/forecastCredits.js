@@ -16,8 +16,10 @@ export function forecastCredits(forecast) {
     credits.push({ label: '7Timer!', url: 'https://www.7timer.info/about.php?lang=en' });
   return {
     credits,
-    processing: forecast.sources?.includes('meteoblue')
-      ? 'Opracowanie PTMA · średnia ważona · największa waga: meteoblue.'
-      : 'Opracowanie PTMA · średnia ważona modeli Open-Meteo.',
+    processing: forecast.regionalPreview
+      ? 'Opracowanie PTMA · prognoza regionalna.'
+      : forecast.sources?.includes('meteoblue')
+        ? 'Opracowanie PTMA · średnia ważona · największa waga: meteoblue.'
+        : 'Opracowanie PTMA · średnia ważona modeli Open-Meteo.',
   };
 }

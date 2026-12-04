@@ -16,8 +16,15 @@ try {
 }
 try {
   await app.weatherPosts.run();
+  await app.mapPosts.run();
 } catch {
   console.error('Weather maintenance failed.');
+  process.exitCode = 1;
+}
+try {
+  await app.observingMap?.refreshBrightness();
+} catch (error) {
+  console.error('Sky brightness maintenance failed.', error.message);
   process.exitCode = 1;
 } finally {
   app.database.close();

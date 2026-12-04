@@ -2,6 +2,7 @@ import { ContentView } from '../views/ContentView.js';
 import { HelpView } from '../views/HelpView.js';
 import { CameraMonitorView } from '../views/CameraMonitorView.js';
 import { WeatherView, weatherDurations } from '../views/WeatherView.js';
+import { observingMapSetup } from '../views/ObservingMapView.js';
 import { update, reply, defer, deferUpdate } from '../interactions/responses.js';
 
 export class SetupCommand {
@@ -14,6 +15,7 @@ export class SetupCommand {
     fetchCommand,
     cameraMonitor = null,
     weatherPosts = null,
+    mapPosts = null,
   ) {
     Object.assign(this, {
       database,
@@ -24,6 +26,7 @@ export class SetupCommand {
       fetchCommand,
       cameraMonitor,
       weatherPosts,
+      mapPosts,
     });
   }
 
@@ -105,12 +108,46 @@ export class SetupCommand {
     return this.views.menu(interaction);
   }
 
+  observingMap(interaction, action) {
+    if (!this.mapPosts?.map) return reply('Mapa obserwacyjna nie jest jeszcze skonfigurowana.');
+    const guild = interaction.guild_id;
+    const render = (feedback) =>
+      observingMapSetup(interaction, this.database.mapPost(guild), feedback);
+    if (action === 'map') return render();
+    if (action === 'map-channel')
+      return deferUpdate(async () => {
+        const channel = interaction.data.values?.[0];
+        if (!/^\d+$/.test(channel ?? '')) throw new Error('Nieprawidłowy kanał.');
+        await this.discord.validateChannel(guild, channel);
+        this.database.configureMapPost(guild, { channel });
+        return update(render()).data;
+      });
+    if (action === 'map-refresh')
+      return deferUpdate(async () => {
+        try {
+          return update(render(await this.mapPosts.publish(guild, new Date(), true))).data;
+        } catch (error) {
+          console.error('Observing map manual update failed.', error.name, error.status ?? '');
+          return update(
+            render('Aktualizacja nie powiodła się. Sprawdź dostęp do kanału i spróbuj ponownie.'),
+          ).data;
+        }
+      });
+    if (action === 'map-channel-default') this.database.configureMapPost(guild, { channel: null });
+    else if (action === 'map-on' || action === 'map-off')
+      this.database.configureMapPost(guild, { enabled: Number(action === 'map-on') });
+    else return reply('Nieznane polecenie. Użyj /setup.');
+    return update(render());
+  }
+
   component(interaction) {
     const [kind, owner, action] = interaction.data.custom_id.split(':');
     if (kind !== 'setup' || owner !== interaction.member.user.id)
       throw new Error('Otwórz własny panel przez /setup.');
     if (action === 'forum') return this.views.panel(interaction);
     if (action?.startsWith('weather')) return this.weather(interaction, action);
+    if (action === 'map' || action?.startsWith('map-'))
+      return this.observingMap(interaction, action);
     if (action?.startsWith('allsky')) return this.camera(interaction, action);
     if (action === 'help') return HelpView.render(interaction);
     if (action === 'menu') return this.views.menu(interaction);

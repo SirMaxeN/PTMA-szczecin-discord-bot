@@ -17,6 +17,9 @@ const server = new InteractionServer(
     enabled: process.env.ACTIVITY_ENABLED === 'true',
     forecast: app.skyForecast ? new ForecastActivity(app.skyForecast) : null,
     forecastChannel: () => app.database.weatherPost(process.env.DISCORD_GUILD_ID || '').channel,
+    observingMap: app.observingMap,
+    activityView: (channel) =>
+      /^\d+$/.test(channel ?? '') ? app.database.activityView(channel) : null,
   }),
 );
 await server.listen(Number(process.env.PORT || 3001));
@@ -37,8 +40,14 @@ function schedule() {
     }
     try {
       await app.weatherPosts.run();
+      await app.mapPosts.run();
     } catch {
       console.error('Weather maintenance failed.');
+    }
+    try {
+      await app.observingMap?.refreshBrightness();
+    } catch (error) {
+      console.error('Sky brightness maintenance failed.', error.message);
     }
     schedule();
   }, delay);

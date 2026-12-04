@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mapa obserwacyjna · PTMA Szczecin</title>
+    <link rel="stylesheet" href="/leaflet.css" />
+    <link rel="stylesheet" href="/maplibre-gl.css" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "leaflet": "/vendor/leaflet.mjs",
+          "maplibre-gl": "/vendor/maplibre-gl.mjs",
+          "@maplibre/maplibre-gl-leaflet": "/vendor/leaflet-maplibre-gl.mjs"
+        }
+      }
+    </script>
+    <script type="module" src="/map.js"></script>
+  </head>
+  <body>
+    <main id="map-view" aria-label="Mapa obserwacyjna">
+      <div class="layout" hidden>
+        <section class="map-stage" aria-label="Mapa Polski i Niemiec w promieniu 300 km">
+          <div class="map-viewport">
+            <div id="map"></div>
+            <div class="map-toolbar">
+              <label>
+                <input id="light-layer" type="checkbox" aria-controls="light-control" checked />
+                Jasność nieba
+              </label>
+              <label
+                ><input id="cloud-layer" type="checkbox" aria-controls="cloud-control" />
+                Chmury</label
+              >
+              <label><input id="rain-layer" type="checkbox" /> Opad</label>
+              <label><input id="area-scores" type="checkbox" checked /> Oceny obszarów</label>
+              <button type="button" id="reset-map">Pokaż 300 km</button>
+            </div>
+            <div class="light-control" id="light-control" hidden>
+              <span aria-hidden="true">Atlas</span>
+              <input
+                id="light-opacity"
+                type="range"
+                min="0"
+                max="100"
+                value="50"
+                aria-label="Krycie atlasu jasności nieba"
+                aria-orientation="vertical"
+              />
+              <span aria-hidden="true">Mapa</span>
+            </div>
+            <div class="cloud-control" id="cloud-control" hidden>
+              <p id="cloud-height-label">Warstwa chmur</p>
+              <div class="cloud-height">
+                <input
+                  id="cloud-height"
+                  type="range"
+                  min="0"
+                  max="3"
+                  step="1"
+                  value="3"
+                  aria-labelledby="cloud-height-label"
+                  aria-orientation="vertical"
+                  aria-valuetext="Chmury łącznie"
+                />
+                <div class="cloud-height-labels" aria-label="Wybierz warstwę">
+                  <button type="button" data-cloud-height="3" aria-pressed="true">Łącznie</button>
+                  <button type="button" data-cloud-height="2" aria-pressed="false">Wysokie</button>
+                  <button type="button" data-cloud-height="1" aria-pressed="false">Średnie</button>
+                  <button type="button" data-cloud-height="0" aria-pressed="false">Niskie</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="map-footer">
+            <div class="layer-legend" id="light-legend">
+              <span class="brightness-scale" aria-hidden="true"></span>
+              <a id="light-credit" target="_blank" rel="noopener">Skala jasności nieba</a>
+            </div>
+            <div class="cloud-legend" id="cloud-legend" hidden>
+              <strong>Pokrycie nieba chmurami</strong>
+              <span class="cloud-scale"
+                ><span>0%</span><i aria-hidden="true"></i><span>100%</span></span
+              >
+              <span data-weather-field-credit></span>
+            </div>
+            <div class="cloud-legend rain-legend" id="rain-legend" hidden>
+              <strong>Ryzyko opadu</strong>
+              <span class="cloud-scale"
+                ><span>0%</span><i aria-hidden="true"></i><span>100%</span></span
+              >
+              <span data-weather-field-credit></span>
+            </div>
+            <label class="hour-range" for="map-hour">
+              <span>Pogoda o <output id="hour-label" for="map-hour"></output></span>
+              <input id="map-hour" type="range" min="0" value="0" step="1" />
+            </label>
+          </div>
+        </section>
+        <aside class="selection" aria-label="Wybrane miejsce i punkty PTMA">
+          <div class="selected">
+            <p id="selection-kind" class="muted"></p>
+            <h2 id="selected-name"></h2>
+            <p id="selected-source" class="muted"></p>
+            <div id="selected-summary" class="selected-summary"></div>
+            <p id="night-label" class="muted data-time"></p>
+            <p id="selected-cloud" class="muted" hidden></p>
+            <p id="selected-rain" class="muted" hidden></p>
+            <p id="sqm-value" class="sqm muted" role="status" hidden></p>
+            <div class="selection-actions">
+              <button id="open-forecast" type="button" class="primary" disabled>
+                Pokaż pogodę
+              </button>
+              <a
+                id="navigate-site"
+                class="directions"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Nawiguj w Google Maps"
+                hidden
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m20 4-5.8 16-3.1-7.1L4 9.8 20 4Z" />
+                  <path d="M11.1 12.9 20 4" />
+                </svg>
+                Nawiguj
+              </a>
+            </div>
+          </div>
+          <h2 class="site-heading">Punkty PTMA</h2>
+          <ul id="site-list" class="site-list"></ul>
+        </aside>
+      </div>
+      <p class="credits">
+        <span id="map-status" role="status">Ładowanie mapy…</span>
+        <span id="map-sources" hidden>
+          <span id="street-credit" hidden>
+            <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a>
+            · ©
+            <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> · ©
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+              >OpenStreetMap</a
+            >
+            ·
+          </span>
+          Natural Earth ·
+          <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>
+          · Godziny w strefie Europe/Warsaw
+        </span>
+      </p>
+    </main>
+    <section id="forecast-view" hidden aria-labelledby="forecast-name">
+      <header class="forecast-header">
+        <button type="button" id="back-to-map">← Wróć do mapy</button>
+        <div>
+          <h2 id="forecast-name"></h2>
+          <p id="forecast-source" class="muted"></p>
+        </div>
+      </header>
+      <iframe id="forecast-frame" title="Szczegółowy przegląd prognozy"></iframe>
+    </section>
+  </body>
+</html>

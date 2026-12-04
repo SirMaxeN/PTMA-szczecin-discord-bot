@@ -16,6 +16,7 @@ export class Commands {
     cameraMonitor = null,
     skyForecast = null,
     weatherPosts = new WeatherPosts(database, discord, skyForecast),
+    mapPosts = null,
   ) {
     this.registry = createCommandRegistry(
       database,
@@ -25,6 +26,7 @@ export class Commands {
       cameraMonitor,
       skyForecast,
       weatherPosts,
+      mapPosts,
     );
   }
 

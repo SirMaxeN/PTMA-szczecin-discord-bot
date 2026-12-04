@@ -33,6 +33,13 @@ export class Database {
         state TEXT NOT NULL DEFAULT '{}'
       );
       CREATE TABLE IF NOT EXISTS weather_cache(key TEXT PRIMARY KEY,fetched INTEGER NOT NULL,body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS observing_map_posts(
+        guild TEXT PRIMARY KEY, channel TEXT, enabled INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE TABLE IF NOT EXISTS activity_views(
+        channel TEXT PRIMARY KEY, view TEXT NOT NULL, expires INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS camera_status(guild TEXT,camera TEXT,state TEXT,since TEXT,checked TEXT,next_check INTEGER,reason TEXT,channel TEXT,message TEXT,dismissed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(guild,camera));
     `);
     if (
@@ -228,6 +235,53 @@ export class Database {
   }
   weatherCache(key) {
     return this.db.prepare('SELECT fetched,body FROM weather_cache WHERE key=?').get(key);
+  }
+  mapPost(guild) {
+    const row = this.db.prepare('SELECT * FROM observing_map_posts WHERE guild=?').get(guild);
+    return {
+      guild,
+      channel: null,
+      enabled: 0,
+      state: '{}',
+      ...row,
+      forecastChannel: this.weatherPost(guild).channel,
+    };
+  }
+  mapPosts() {
+    return this.db.prepare('SELECT guild FROM observing_map_posts WHERE enabled=1').all();
+  }
+  recordActivityView(channel, view) {
+    const now = Date.now();
+    this.db.prepare('DELETE FROM activity_views WHERE expires <= ?').run(now);
+    this.db
+      .prepare(
+        `
+      INSERT INTO activity_views VALUES (?, ?, ?)
+      ON CONFLICT(channel) DO UPDATE SET view=excluded.view, expires=excluded.expires
+    `,
+      )
+      .run(channel, view, now + 120000);
+  }
+  activityView(channel) {
+    return this.db
+      .prepare('SELECT view FROM activity_views WHERE channel=? AND expires>?')
+      .get(channel, Date.now())?.view;
+  }
+  configureMapPost(guild, settings) {
+    const { channel, enabled } = { ...this.mapPost(guild), ...settings };
+    this.db
+      .prepare(
+        `
+      INSERT INTO observing_map_posts (guild, channel, enabled) VALUES (?, ?, ?)
+      ON CONFLICT(guild) DO UPDATE SET channel=excluded.channel, enabled=excluded.enabled
+    `,
+      )
+      .run(guild, channel, enabled);
+  }
+  saveMapPostState(guild, state) {
+    this.db
+      .prepare('UPDATE observing_map_posts SET state=? WHERE guild=?')
+      .run(JSON.stringify(state), guild);
   }
   saveWeatherCache(key, body) {
     this.db

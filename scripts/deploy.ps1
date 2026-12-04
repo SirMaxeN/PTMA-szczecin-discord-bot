@@ -20,7 +20,7 @@ $release = 'release-' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')
 $artifactDirectory = Join-Path $projectRoot 'local-artifacts'
 New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
 $archive = Join-Path $artifactDirectory "$release.tar.gz"
-& tar -czf $archive app.js startup.cjs package.json package-lock.json src scripts activity public/activity
+& tar -czf $archive app.js startup.cjs package.json package-lock.json src scripts activity public/activity tools/observing-map-data.js tools/observing-map-light.js tools/observing-map-regions.js tools/observing-map-streets.js
 if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
 & scp @sshOptions -P $sshPort $archive "${server}:${remoteRoot}/$release.tar.gz"
 if ($LASTEXITCODE -ne 0) { throw 'Upload failed.' }

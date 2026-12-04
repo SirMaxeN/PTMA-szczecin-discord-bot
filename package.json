@@ -15,18 +15,26 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build:activity": "node scripts/build-activity.js",
-    "preview:forecast": "node tools/preview-forecast-activity.js"
+    "preview:forecast": "node tools/preview-forecast-activity.js",
+    "preview:observing-map": "node --env-file-if-exists=.env tools/serve-observing-map.js"
   },
   "dependencies": {
+    "@mapbox/vector-tile": "3.0.0",
     "@resvg/resvg-js": "2.6.2",
     "astronomy-engine": "2.1.19",
     "cheerio": "1.1.2",
+    "pbf": "5.2.1",
+    "pngjs": "7.0.0",
+    "polygon-clipping": "0.15.7",
     "tough-cookie": "6.0.0"
   },
   "devDependencies": {
     "@discord/embedded-app-sdk": "2.5.0",
+    "@maplibre/maplibre-gl-leaflet": "0.1.4",
     "esbuild": "0.28.2",
     "hls.js": "1.7.4",
+    "leaflet": "1.9.4",
+    "maplibre-gl": "6.20.0",
     "prettier": "3.9.10"
   }
 }

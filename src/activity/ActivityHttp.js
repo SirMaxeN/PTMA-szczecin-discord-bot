@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { CameraCatalog } from './CameraCatalog.js';
+import { ObservingMapHttp } from './ObservingMapHttp.js';
 
 const assetRoot = new URL('../../public/activity/', import.meta.url);
 const assets = new Map([
@@ -24,11 +25,17 @@ export class ActivityHttp {
     assetDirectory = assetRoot,
     forecast,
     forecastChannel,
+    observingMap,
+    activityView,
   }) {
     Object.assign(this, { applicationId, streamPath, enabled, assetDirectory, bannerFile });
     this.catalog = new CameraCatalog({ camerasFile, streamPath });
     this.forecast = forecast;
     this.forecastChannel = forecastChannel;
+    this.observing = observingMap
+      ? new ObservingMapHttp(observingMap, assetDirectory, applicationId)
+      : null;
+    this.activityView = activityView;
     this.prefixes = [`${basePath.replace(/\/$/, '')}/activity`, '/activity'];
   }
   async handle(request, response) {
@@ -41,6 +48,8 @@ export class ActivityHttp {
     }
     const suffix = path.slice(prefix.length).replace(/^\/forecast\/v-[a-f0-9]{16}\//, '/forecast/');
     const query = new URLSearchParams(request.url.split('?')[1]);
+    if (this.observing && (suffix === '/observing-map' || suffix.startsWith('/observing-map/')))
+      return this.observing.handle(request, response, suffix, query, prefix);
     if (suffix === '') {
       response.writeHead(308, { Location: `${prefix}/`, 'Cache-Control': 'no-store' });
       response.end();
@@ -60,18 +69,29 @@ export class ActivityHttp {
     }
     if (suffix === '/config.json') {
       const channel = query.get('channel');
-      const forecast = !!(this.forecast && channel && channel === this.forecastChannel?.());
-      let cameras;
+      const view = this.observing && this.activityView?.(channel);
+      const map = !!(
+        this.observing &&
+        (view === 'map' || query.get('mode') === 'ptma-observing-map')
+      );
+      const forecast = !!(
+        this.forecast &&
+        !map &&
+        (view === 'forecast' || (!view && channel && channel === this.forecastChannel?.()))
+      );
+      let cameras = [];
       try {
-        cameras = forecast ? [] : this.catalog.list();
+        if (!forecast && !map) cameras = this.catalog.list();
       } catch {
-        this.send(
-          response,
-          503,
-          'application/json',
-          JSON.stringify({ error: 'Activity cameras are not configured' }),
-        );
-        return true;
+        if (!forecast && !map) {
+          this.send(
+            response,
+            503,
+            'application/json',
+            JSON.stringify({ error: 'Activity cameras are not configured' }),
+          );
+          return true;
+        }
       }
       this.send(
         response,
@@ -82,6 +102,7 @@ export class ActivityHttp {
           cameras,
           enabled: this.enabled,
           ...(forecast ? { forecast: true } : {}),
+          ...(map ? { map: true } : {}),
         }),
         request.method === 'HEAD',
       );

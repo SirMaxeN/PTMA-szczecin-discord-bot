@@ -9,6 +9,12 @@ import { CameraCatalog } from './activity/CameraCatalog.js';
 import { CameraMonitor } from './cameras/CameraMonitor.js';
 import { WeatherPosts } from './weather/WeatherPosts.js';
 import { SkyForecast } from './weather/SkyForecast.js';
+import { ObservingMapService } from './activity/ObservingMapService.js';
+import { DarkSkySites } from './activity/DarkSkySites.js';
+import { ObservingMapPosts } from './discord/ObservingMapPosts.js';
+import { resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { existsSync } from 'node:fs';
 
 export function runtime() {
   loadPrivateConfig();
@@ -52,6 +58,23 @@ export function runtime() {
       })
     : null;
   const weatherPosts = new WeatherPosts(database, discord, skyForecast);
+  const mapDirectory = pathToFileURL(
+    resolve(process.env.OBSERVING_MAP_DIRECTORY || './data/observing-map') + sep,
+  );
+  const observingMap =
+    skyForecast &&
+    process.env.ACTIVITY_ENABLED === 'true' &&
+    existsSync(new URL('ptma-sites.kml', mapDirectory))
+      ? new ObservingMapService(
+          database,
+          skyForecast,
+          mapDirectory,
+          process.env.DARKSKYSITES_API_KEY
+            ? new DarkSkySites(database, process.env.DARKSKYSITES_API_KEY)
+            : null,
+        )
+      : null;
+  const mapPosts = new ObservingMapPosts(database, discord, observingMap);
   return {
     database,
     discord,
@@ -61,6 +84,8 @@ export function runtime() {
     cameraMonitor,
     weatherPosts,
     skyForecast,
+    observingMap,
+    mapPosts,
     commands: new Commands(
       database,
       monitor,
@@ -69,6 +94,7 @@ export function runtime() {
       cameraMonitor,
       skyForecast,
       weatherPosts,
+      mapPosts,
     ),
   };
 }

@@ -1,9 +1,10 @@
 import { reply } from '../interactions/responses.js';
 
 export class SetupViews {
-  constructor(database, access) {
+  constructor(database, access, observingMap = false) {
     this.database = database;
     this.access = access;
+    this.observingMap = observingMap;
   }
   menu(interaction) {
     return reply('**Forum Bot · Ustawienia**\nWybierz funkcję do skonfigurowania.', [
@@ -46,6 +47,21 @@ export class SetupViews {
             : []),
         ],
       },
+      ...(this.observingMap
+        ? [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 2,
+                  style: 1,
+                  label: 'Mapa obserwacyjna',
+                  custom_id: `setup:${interaction.member.user.id}:map`,
+                },
+              ],
+            },
+          ]
+        : []),
     ]);
   }
   accessPanel(interaction) {

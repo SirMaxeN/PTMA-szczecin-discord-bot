@@ -7,6 +7,8 @@ import { SetupViews } from '../views/SetupViews.js';
 import { SetupCommand } from './SetupCommand.js';
 import { ForumFetchCommand } from './ForumFetchCommand.js';
 import { forecastGuideAction, openForecastGuide } from '../messages/forecastGuide.js';
+import { openObservingMap } from '../ObservingMapPosts.js';
+import { reply } from '../interactions/responses.js';
 
 export const commandDefinitions = [
   {
@@ -67,11 +69,12 @@ export function createCommandRegistry(
   cameraMonitor,
   skyForecast,
   weatherPosts,
+  mapPosts,
 ) {
   const sky = new SkyCommand(skyForecast, allowedGuild, weatherPosts);
   const skycam = new SkycamCommand(discord);
   const access = new CommandAccess(database, allowedGuild);
-  const views = new SetupViews(database, access);
+  const views = new SetupViews(database, access, Boolean(mapPosts?.map));
   const fetchCommand = new ForumFetchCommand(database, monitor);
   const setup = new SetupCommand(
     database,
@@ -82,7 +85,13 @@ export function createCommandRegistry(
     fetchCommand,
     cameraMonitor,
     weatherPosts,
+    mapPosts,
   );
+  const launch = (view, interaction) => {
+    if (mapPosts?.map && /^\d+$/.test(interaction.channel_id ?? ''))
+      database.recordActivityView(interaction.channel_id, view);
+    return { type: 12 };
+  };
   const openTimeline = (interaction) => {
     if (
       process.env.ACTIVITY_ENABLED !== 'true' ||
@@ -99,15 +108,42 @@ export function createCommandRegistry(
         type: 4,
         data: { content: 'Prognoza 14-dniowa jest dostępna na kanale prognozy.', flags: 64 },
       };
-    return { type: 12 };
+    return launch('forecast', interaction);
+  };
+  const openMap = (interaction) => {
+    if (
+      process.env.ACTIVITY_ENABLED !== 'true' ||
+      !mapPosts?.map ||
+      !allowedGuild ||
+      interaction.guild_id !== allowedGuild ||
+      !interaction.member?.user ||
+      interaction.message?.author?.id !== interaction.application_id ||
+      !interaction.message?.author?.bot
+    )
+      return reply('Mapa obserwacyjna jest dostępna z karty nocy na serwerze PTMA.');
+    const state = JSON.parse(database.mapPost(allowedGuild).state);
+    if (
+      !state.id ||
+      state.id !== interaction.message?.id ||
+      state.channel !== interaction.channel_id
+    )
+      return reply('Otwórz mapę z aktualnej karty nocy.');
+    return launch('map', interaction);
   };
   return {
     access,
     publicCommands: new Map([['niebo', (interaction) => sky.execute(interaction)]]),
     publicComponents: new Map([
-      ['allsky:open', (interaction) => skycam.open(interaction, allowedGuild)],
+      [
+        'allsky:open',
+        (interaction) => {
+          const result = skycam.open(interaction, allowedGuild);
+          return result.type === 12 ? launch('allsky', interaction) : result;
+        },
+      ],
       ['sky:open', (interaction) => sky.execute(interaction)],
       ['sky:timeline', openTimeline],
+      [openObservingMap, openMap],
       [forecastGuideAction, (interaction) => openForecastGuide(interaction, allowedGuild)],
     ]),
     commands: new Map([

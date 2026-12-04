@@ -504,7 +504,7 @@ function buildSkyChart(forecast, now, alert, duration = displayedHours, continuo
   const sourcesLine = [
     'Źródła',
     credits.map(sourceLink).join(' · '),
-    `${MODELS.length} modeli Open-Meteo`,
+    forecast.regionalPreview ? 'Open-Meteo Best Match' : `${MODELS.length} modeli Open-Meteo`,
     escape(processing),
   ].join(' · ');
 
@@ -674,7 +674,7 @@ function buildSkyChart(forecast, now, alert, duration = displayedHours, continuo
     ${text(655, 722, 'Blask Księżyca · szacunek jasności z kąta fazowego', { size: 12, fill: palette.muted })}
     ${text(655, 736, 'Krisciunas–Schaefer · 100% = pełnia · – pod horyzontem lub brak danych', { size: 11, fill: palette.muted })}
     <g>
-      <title>${escape(`Modele w konfiguracji Open-Meteo: ${MODELS.join(', ')}`)}</title>
+      <title>${escape(forecast.regionalPreview ? 'Open-Meteo Best Match' : `Modele w konfiguracji Open-Meteo: ${MODELS.join(', ')}`)}</title>
       <text x="32" y="763" font-size="10" fill="${palette.muted}">${sourcesLine}</text>
     </g>`;
 
@@ -790,7 +790,8 @@ export async function renderSkyChartPng(forecast, now, alert) {
 
 export async function renderSkyTimelinePng(forecast, now) {
   const duration = (forecast.hours.at(-1)?.time - forecast.chartStart) / hourSeconds + 1;
-  if (!Number.isInteger(duration) || duration < 1 || duration > 16 * displayedHours)
+  // Up to 16 forecast days plus the previous evening.
+  if (!Number.isInteger(duration) || duration < 1 || duration > 17 * displayedHours)
     throw new Error('Invalid forecast timeline.');
 
   const { svg, panel, scorePanel, plot, labelBands, cloudColors, zeroReferenceY } = buildSkyChart(

@@ -61,6 +61,38 @@ test('public viewer does not grant setup or panel publishing permissions', async
     assert.equal((await commands.handle({ ...button, type: 2, data: { name } })).type, 4);
 });
 
+test('the 14-day button launches only from the configured weather channel', async (t) => {
+  activityEnabled(t, 'true');
+  const commands = new Commands(
+    { ...database, weatherPost: () => ({ channel: '2' }) },
+    {},
+    {},
+    '1',
+    null,
+    {},
+  );
+  const forecast = { ...button, data: { custom_id: 'sky:timeline' } };
+  assert.deepEqual(await commands.handle(forecast), { type: 12 });
+  assert.equal((await commands.handle({ ...forecast, channel_id: '3' })).data.flags, 64);
+});
+
+test('the forecast guide replies privately with a PNG from a genuine bot message', async () => {
+  const commands = new Commands(database, {}, {}, '1');
+  const interaction = { ...button, data: { custom_id: 'sky:guide' } };
+  const deferred = await commands.handle(interaction);
+  assert.deepEqual(deferred.response, { type: 5, data: { flags: 64 } });
+  const result = await deferred.complete();
+  assert.equal(result.files[0].contentType, 'image/png');
+  assert.equal(result.files[0].data.subarray(1, 4).toString(), 'PNG');
+  assert.equal(result.attachments[0].filename, result.files[0].name);
+  assert.deepEqual(result.allowed_mentions, { parse: [] });
+  for (const change of [{ guild_id: '4' }, { message: { author: { id: '11', bot: true } } }]) {
+    const denied = await commands.handle({ ...interaction, ...change });
+    assert.equal(denied.type, 4);
+    assert.equal(denied.data.flags, 64);
+  }
+});
+
 test('authorized publisher sends a permanent panel without mentions or expiring links', async (t) => {
   activityEnabled(t, 'true');
   const sent = [];
@@ -121,6 +153,48 @@ async function serve(t, activity) {
   t.after(() => new Promise((resolve) => server.close(resolve)));
   return `http://127.0.0.1:${server.address().port}`;
 }
+
+test('the Activity routes the configured channel to the forecast and serves versioned images', async (t) => {
+  const png = Buffer.from([137, 80, 78, 71]);
+  const base = await serve(
+    t,
+    new ActivityHttp({
+      enabled: true,
+      applicationId: '10',
+      forecastChannel: () => '2',
+      forecast: {
+        snapshot: async () => ({
+          metadata: { assets: { timeline: { image: 'timeline.png?v=42' } } },
+        }),
+        image: (revision, name) => (revision === '42' && name === 'timeline' ? png : undefined),
+      },
+    }),
+  );
+  const config = await (await fetch(`${base}/activity/config.json?channel=2`)).json();
+  assert.equal(config.forecast, true);
+  const entry = `${base}/activity/forecast/`;
+  const redirect = await fetch(entry, { redirect: 'manual' });
+  assert.equal(redirect.status, 308);
+  const location = redirect.headers.get('location');
+  assert.match(location, /^\.\/v-[a-f0-9]{16}\/$/);
+  const view = new URL(location, entry);
+  const html = await (await fetch(view)).text();
+  assert.match(html, /src="live\.js"/);
+  assert.match(html, /id="forecast-guide"/);
+  assert.doesNotMatch(html, /forecastPreview|data:image\/png/);
+  const live = await (await fetch(new URL('live.js', view))).text();
+  assert.match(live, /fetch\('\.\/data\.json'\)/);
+  assert.doesNotMatch(live, /forecastPreview/);
+  for (const asset of ['styles.css', 'timeline.js'])
+    assert.equal((await fetch(new URL(asset, view))).status, 200);
+  const app = await (await fetch(`${base}/activity/app.js`)).text();
+  assert.ok(app.includes(location.slice(4, -1)));
+  const data = await (await fetch(new URL('data.json', view))).json();
+  const image = await fetch(new URL(data.assets.timeline.image, view));
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+  assert.equal((await fetch(`${base}/activity/forecast/timeline.png?v=old`)).status, 404);
+});
 
 test('Activity serves built assets with restrictive headers and explicit public configuration', async (t) => {
   const base = await serve(

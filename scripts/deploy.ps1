@@ -28,6 +28,9 @@ $remoteScript = @'
 set -e
 ROOT=__ROOT__
 test -d "$ROOT/app"
+LOCK="$ROOT/.release-operation"
+mkdir "$LOCK"
+trap 'rmdir "$LOCK"' 0
 mkdir -p "$ROOT/backups"
 chmod 700 "$ROOT/backups"
 tar --exclude=node_modules --exclude=.env --exclude=tmp --exclude=logs -czf "$ROOT/backups/code-__RELEASE__.tar.gz" -C "$ROOT/app" .

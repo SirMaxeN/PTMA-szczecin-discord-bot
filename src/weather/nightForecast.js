@@ -2,7 +2,10 @@
 // optional meteoblue forecasts and 7Timer! seeing.
 // Scale: 5 excellent, 4 acceptable, 3 possible difficulties, 2 at your own risk,
 // 1 hopeless. Rules, not a trained model, so every score can be explained and tuned.
+import { Body, Equator, Horizon, Illumination, Observer } from 'astronomy-engine';
+import { lunarSkyImpact, relativeMoonBrightness } from './lunarBrightness.js';
 import { valueAt } from './sources.js';
+import { windDirection, windImpact } from './surfaceWind.js';
 
 export const MODELS = [
   'ecmwf_ifs025',
@@ -33,6 +36,9 @@ export const HOURLY = [
   'relative_humidity_2m',
   'temperature_2m',
   'wind_speed_250hPa',
+  'wind_speed_10m',
+  'wind_gusts_10m',
+  'wind_direction_10m',
 ];
 
 /**
@@ -43,39 +49,17 @@ export function effectiveCloud(low, mid, high) {
   return 100 * (1 - (1 - low / 100) * (1 - mid / 100) * (1 - (0.5 * high) / 100));
 }
 
-const SYNODIC_MONTH = 29.530588853;
-const KNOWN_NEW_MOON = Date.UTC(2000, 0, 6, 18, 14) / 1000;
-const RAD = Math.PI / 180;
-
 /** Fraction of the Moon's disc that is lit, 0..1. */
 export function moonIllumination(unixSeconds) {
-  const age =
-    ((((unixSeconds - KNOWN_NEW_MOON) / 86400) % SYNODIC_MONTH) + SYNODIC_MONTH) % SYNODIC_MONTH;
-  return (1 - Math.cos((2 * Math.PI * age) / SYNODIC_MONTH)) / 2;
+  return Illumination(Body.Moon, new Date(unixSeconds * 1000)).phase_fraction;
 }
 
-/** Moon altitude in degrees, low-precision series (about 1 degree), enough for "is it up". */
+/** Geometric, topocentric Moon altitude in degrees. */
 export function moonAltitude(unixSeconds, latitude, longitude) {
-  const d = unixSeconds / 86400 - 10957.5; // days since J2000.0
-  const meanLongitude = RAD * (218.316 + 13.176396 * d);
-  const anomaly = RAD * (134.963 + 13.064993 * d);
-  const node = RAD * (93.272 + 13.22935 * d);
-  const lon = meanLongitude + RAD * 6.289 * Math.sin(anomaly);
-  const lat = RAD * 5.128 * Math.sin(node);
-  const tilt = RAD * 23.4397;
-  const ra = Math.atan2(
-    Math.sin(lon) * Math.cos(tilt) - Math.tan(lat) * Math.sin(tilt),
-    Math.cos(lon),
-  );
-  const dec = Math.asin(
-    Math.sin(lat) * Math.cos(tilt) + Math.cos(lat) * Math.sin(tilt) * Math.sin(lon),
-  );
-  const hourAngle = RAD * (280.16 + 360.9856235 * d + longitude) - ra;
-  const phi = RAD * latitude;
-  return (
-    Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(hourAngle)) /
-    RAD
-  );
+  const date = new Date(unixSeconds * 1000);
+  const observer = new Observer(latitude, longitude, 0);
+  const { ra, dec } = Equator(Body.Moon, date, observer, true, true);
+  return Horizon(date, observer, ra, dec).altitude;
 }
 
 function cloudScore(cloud) {
@@ -165,11 +149,11 @@ function sourceCloud(source, time) {
  * Available weather models are combined by weight, with meteoblue carrying the largest individual weight.
  */
 export function buildNight(forecast, astro, now = new Date(), options = {}) {
-  const { sources = [], latitude, longitude, chartStart } = options;
+  const { sources = [], latitude, longitude, chartStart, chartHours = 24 } = options;
   const night = selectNight(forecast, now);
   if (!night) throw new Error('Prognoza nie obejmuje najbliższej nocy.');
   const start = chartStart ?? night.start;
-  const until = start + 86400;
+  const until = start + chartHours * 3600;
   const times = forecast.hourly?.time || [];
   const hourly = forecast.hourly || {};
   const at = (variable, model, index) => hourly[`${variable}_${model}`]?.[index];
@@ -228,6 +212,26 @@ export function buildNight(forecast, astro, now = new Date(), options = {}) {
       ...keyed((source) => valueAt(source, 'temperature', time)),
     ]);
     const jet = combine(models((model) => at('wind_speed_250hPa', model, index)));
+    const windSpeed = combine(models((model) => at('wind_speed_10m', model, index)));
+    // Open-Meteo's gust at the following timestamp is the maximum over this slot.
+    const windGust =
+      times[index + 1] === time + 3600
+        ? combine(models((model) => at('wind_gusts_10m', model, index + 1)))
+        : null;
+    const wind = {
+      speed: windSpeed ? Math.round(windSpeed.mean) : null,
+      gust: windGust ? Math.round(windGust.mean) : null,
+      direction:
+        windSpeed?.mean >= 3
+          ? windDirection(
+              models((model) =>
+                at('wind_speed_10m', model, index) >= 3
+                  ? at('wind_direction_10m', model, index)
+                  : null,
+              ),
+            )
+          : null,
+    };
     // meteoblue seeing, when its package is enabled, replaces the 7Timer!/jet estimate.
     const arcsec = sources
       .map((source) => valueAt(source, 'seeingArcsec', time))
@@ -240,23 +244,23 @@ export function buildNight(forecast, astro, now = new Date(), options = {}) {
         : timer !== null && jetSeeing !== null
           ? Math.round((timer + jetSeeing) / 2)
           : (timer ?? jetSeeing);
-    // Moonlight: meteoblue's value when available, else lit fraction while the Moon is up.
-    const keyedMoon = sources
-      .map((source) => valueAt(source, 'moonlight', time))
-      .find((value) => typeof value === 'number');
-    const moonlight =
-      typeof keyedMoon === 'number'
-        ? Math.round(keyedMoon)
-        : hasMoonPosition
-          ? moonAltitude(time + 1800, latitude, longitude) > 0
-            ? Math.round(moonIllumination(time + 1800) * 100)
-            : 0
-          : null;
+    // The percentage describes the illuminated disk, not apparent brightness.
+    const lunarAltitude = hasMoonPosition ? moonAltitude(midpoint, latitude, longitude) : null;
+    const lunar = hasMoonPosition ? Illumination(Body.Moon, new Date(midpoint * 1000)) : null;
+    const illumination = lunar ? Math.round(lunar.phase_fraction * 100) : null;
+    const moonlight = lunarAltitude > 0 ? illumination : null;
+    const moonBrightness = lunarAltitude > 0 ? relativeMoonBrightness(lunar.phase_angle) : null;
+    const lunarImpact = lunarAltitude > 0 ? lunarSkyImpact(moonBrightness, lunarAltitude) : null;
     let score = cloudScore(cloud.mean);
     if (seeing !== null && seeing <= 2) score -= 1;
     if (humidity && humidity.mean >= 95) score -= 1;
     if (rainShare >= 0.25) score = Math.min(score, 2);
     if (rainShare >= 0.5) score = 1;
+    const surfaceImpact = windImpact(wind);
+    if (surfaceImpact === 'limited') score = Math.min(score, 3);
+    if (surfaceImpact === 'poor') score = Math.min(score, 2);
+    if (lunarImpact === 'moderate') score = Math.min(score, 4);
+    if (lunarImpact === 'high') score = Math.min(score, 3);
     score = Math.max(1, Math.min(5, score));
     hours.push({
       time,
@@ -268,7 +272,10 @@ export function buildNight(forecast, astro, now = new Date(), options = {}) {
       humidity: humidity?.mean ?? null,
       rain: rain ? rain.mean : 0,
       temperature: temperature ? Math.round(temperature.mean) : null,
+      wind,
       moonlight,
+      illumination,
+      moonBrightness,
       seeing,
       score: daylight ? null : score,
       daylight,
@@ -286,10 +293,12 @@ export function buildNight(forecast, astro, now = new Date(), options = {}) {
   };
 }
 
-/** Longest run of the best score of 3 or more. */
+export const minimumGoodScore = 4;
+
+/** Longest run of the best score that qualifies as good weather. */
 export function bestWindow(hours) {
   const top = Math.max(0, ...hours.map((hour) => hour.score ?? 0));
-  if (top < 3) return null;
+  if (top < minimumGoodScore) return null;
   let best = null;
   let start = null;
   hours.forEach((hour, index) => {

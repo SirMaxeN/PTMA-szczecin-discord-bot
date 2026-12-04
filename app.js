@@ -1,4 +1,5 @@
 import { ActivityHttp } from './src/activity/ActivityHttp.js';
+import { ForecastActivity } from './src/activity/ForecastActivity.js';
 import { runtime } from './src/runtime.js';
 import { InteractionServer } from './src/http/InteractionServer.js';
 
@@ -14,6 +15,8 @@ const server = new InteractionServer(
     camerasFile: process.env.ACTIVITY_CAMERAS_FILE,
     bannerFile: process.env.ACTIVITY_BANNER_FILE,
     enabled: process.env.ACTIVITY_ENABLED === 'true',
+    forecast: app.skyForecast ? new ForecastActivity(app.skyForecast) : null,
+    forecastChannel: () => app.database.weatherPost(process.env.DISCORD_GUILD_ID || '').channel,
   }),
 );
 await server.listen(Number(process.env.PORT || 3001));

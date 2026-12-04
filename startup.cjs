@@ -5,9 +5,10 @@ process.chdir(__dirname);
 try {
   const envFile = process.env.ENV_FILE || join(__dirname, '.env');
   process.loadEnvFile(envFile);
-  const { DISCORD_PUBLIC_KEY } = parseEnv(readFileSync(envFile, 'utf8'));
-  // The host can inject a stale key before startup. Use this application's configured verifier.
+  const { DISCORD_PUBLIC_KEY, DATABASE_PATH } = parseEnv(readFileSync(envFile, 'utf8'));
+  // Use the configured verifier and the same database as scheduled maintenance.
   if (DISCORD_PUBLIC_KEY) process.env.DISCORD_PUBLIC_KEY = DISCORD_PUBLIC_KEY;
+  if (DATABASE_PATH) process.env.DATABASE_PATH = DATABASE_PATH;
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
 }

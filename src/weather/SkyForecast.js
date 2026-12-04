@@ -11,6 +11,8 @@ const minute = 60000;
 const forecastMinutes = 180;
 const seeingMinutes = 360;
 const meteoblueMinutes = 480;
+const hour = 3600;
+const forecastDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' });
 
 /**
  * Fetches the multi-model forecast, the keyed providers and seeing for one place
@@ -123,18 +125,26 @@ export class SkyForecast {
     );
   }
 
-  async load() {
-    const forecastUrl = `${OPEN_METEO}?${new URLSearchParams({
+  forecastUrl() {
+    return `${OPEN_METEO}?${new URLSearchParams({
       latitude: this.latitude.toFixed(4),
       longitude: this.longitude.toFixed(4),
       hourly: HOURLY.join(','),
       daily: 'sunrise,sunset',
       models: MODELS.join(','),
       past_days: '1',
-      forecast_days: '2',
+      forecast_days: '14',
       timeformat: 'unixtime',
       timezone: 'Europe/Warsaw',
     })}`;
+  }
+
+  cachedAt() {
+    return this.database.weatherCache(this.forecastUrl())?.fetched;
+  }
+
+  async load() {
+    const forecastUrl = this.forecastUrl();
     const astroUrl = `${SEVEN_TIMER}?${new URLSearchParams({
       lon: this.longitude.toFixed(2),
       lat: this.latitude.toFixed(2),
@@ -163,12 +173,13 @@ export class SkyForecast {
     return { forecast: { ...forecast, daily }, astro, meteoblue, fetched, refreshed };
   }
 
-  build({ forecast, astro, meteoblue, fetched }, now, chartStart) {
+  build({ forecast, astro, meteoblue, fetched }, now, chartStart, chartHours) {
     const night = buildNight(forecast, astro, now, {
       sources: meteoblue ? [meteoblue] : [],
       latitude: this.latitude,
       longitude: this.longitude,
       chartStart,
+      chartHours,
     });
     return {
       place: this.place,
@@ -177,7 +188,9 @@ export class SkyForecast {
       seeing: !!astro,
       meteoblueAttributionUrl: meteoblue ? this.meteoblue.attributionUrl : undefined,
       ...night,
-      observingWindows: observingWindows(night, this.latitude, this.longitude),
+      observingWindows: observingWindows(night, this.latitude, this.longitude, {
+        hours: (night.until - (night.chartStart ?? night.start)) / hour,
+      }),
     };
   }
 
@@ -191,6 +204,28 @@ export class SkyForecast {
     return {
       rolling: this.build(data, now, chartStart),
       refreshedNight: data.refreshed ? this.build(data, now) : null,
+    };
+  }
+
+  async series(now = new Date()) {
+    const data = await this.load();
+    const times = data.forecast.hourly?.time ?? [];
+    const today = forecastDate.format(now);
+    const sunset = data.forecast.daily?.sunset?.findLast(
+      (time) =>
+        Number.isFinite(time) &&
+        time < now.getTime() / 1000 &&
+        forecastDate.format(time * 1000) !== today,
+    );
+    const start = Math.max(times[0], Math.floor((sunset ?? times[0]) / hour) * hour);
+    const end = times.at(-1) + hour;
+    if (!Number.isFinite(start) || !(end > start))
+      throw new Error('Forecast timeline unavailable.');
+    const sunrise = data.forecast.daily?.sunrise?.find((time) => time > start);
+    return {
+      ...this.build(data, now, start, (end - start) / hour),
+      previousSunset: sunset ?? start,
+      previousSunrise: sunrise ?? start,
     };
   }
 }

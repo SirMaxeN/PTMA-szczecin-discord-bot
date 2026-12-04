@@ -60,7 +60,10 @@ async function boot() {
   message.textContent = text.connecting;
   retry.hidden = true;
   try {
-    const response = await fetch(new URL('./config.json', document.baseURI), { cache: 'no-store' });
+    const configUrl = new URL('./config.json', document.baseURI);
+    const channel = new URLSearchParams(location.search).get('channel_id');
+    if (channel) configUrl.searchParams.set('channel', channel);
+    const response = await fetch(configUrl, { cache: 'no-store' });
     if (!response.ok) throw new Error('Configuration unavailable');
     const config = await response.json();
     if (!config.enabled) {
@@ -69,6 +72,16 @@ async function boot() {
     }
     await connect(config.applicationId);
     if (closed) return;
+    if (config.forecast) {
+      const frame = document.createElement('iframe');
+      frame.className = 'forecast-frame';
+      frame.title = 'Prognoza 14-dniowa';
+      frame.src = `./forecast/v-${FORECAST_ACTIVITY_VERSION}/`;
+      document.querySelector('#cameras').hidden = true;
+      document.body.append(frame);
+      document.querySelector('#boot').hidden = true;
+      return;
+    }
     const grid = document.querySelector('#cameras');
     const showLabels = config.cameras.length > 1;
     for (const camera of config.cameras) {

@@ -7,6 +7,8 @@ import {
   Illumination,
   Observer,
 } from 'astronomy-engine';
+import { windImpact } from './surfaceWind.js';
+import { lunarSkyImpact, relativeMoonBrightness } from './lunarBrightness.js';
 
 const quarterHour = 900;
 const hour = 3600;
@@ -19,9 +21,9 @@ const planets = [
 ];
 
 export function observingConditions(
-  { layers, rainShare, humidity, seeing, uncertain, hasPrecipitation, hasCloudLayers },
+  { layers, rainShare, humidity, seeing, uncertain, hasPrecipitation, hasCloudLayers, wind },
   sun,
-  moonlight,
+  lunarImpact = 'low',
 ) {
   const unknown = !hasPrecipitation || !hasCloudLayers;
   if (unknown || rainShare >= 0.25 || humidity >= 98) return {};
@@ -30,35 +32,46 @@ export function observingConditions(
   const darkEnough = sun <= -18;
   const deepSky = darkEnough && Math.max(low, middle) <= 25 && high <= 35;
   const uncertainSky = uncertain || humidity == null || humidity >= 90;
+  const visualWind = windImpact(wind);
+  const imagingWind = windImpact(wind, 'imaging');
 
   return {
-    visual: brightTargets
-      ? {
-          conditional:
-            uncertainSky ||
-            seeing == null ||
-            seeing <= 2 ||
-            Math.max(low, middle) > 25 ||
-            high > 30,
-        }
-      : null,
-    deepSky: deepSky ? { conditional: uncertainSky || moonlight >= 0.35 || high > 20 } : null,
+    visual:
+      brightTargets && visualWind !== 'poor'
+        ? {
+            conditional:
+              visualWind === 'limited' ||
+              uncertainSky ||
+              seeing == null ||
+              seeing <= 2 ||
+              Math.max(low, middle) > 25 ||
+              high > 30,
+          }
+        : null,
+    deepSky:
+      deepSky && visualWind !== 'poor'
+        ? {
+            conditional:
+              visualWind === 'limited' || uncertainSky || lunarImpact !== 'low' || high > 20,
+          }
+        : null,
     solar:
-      sun >= 10 &&
-      !uncertainSky &&
-      seeing >= 3 &&
+      sun > 0 &&
+      visualWind !== 'poor' &&
+      visualWind !== 'limited' &&
       rainShare < 0.1 &&
-      Math.max(low, middle) <= 15 &&
-      high <= 20,
+      Math.max(low, middle) <= 35 &&
+      high <= 50,
     imaging:
       deepSky &&
+      imagingWind !== 'poor' &&
       !uncertainSky &&
-      moonlight < 0.2 &&
+      lunarImpact === 'low' &&
       rainShare < 0.1 &&
       Math.max(low, middle) <= 12 &&
       high <= 15 &&
       seeing >= 3
-        ? { conditional: false }
+        ? { conditional: imagingWind === 'limited' }
         : null,
   };
 }
@@ -76,7 +89,7 @@ function addWindow(windows, start, end, conditions) {
   else windows.push({ start, end, ...conditions });
 }
 
-export function observingWindows(night, latitude, longitude) {
+export function observingWindows(night, latitude, longitude, { hours = 24 } = {}) {
   const observer = new Observer(latitude, longitude, 0);
   const moon = [];
   const solar = [];
@@ -93,7 +106,7 @@ export function observingWindows(night, latitude, longitude) {
   const hourlyWeather = new Map(night.hours.map((slot) => [slot.time, slot]));
   const chartStart = night.chartStart ?? night.start;
   const firstSlot = Math.floor(chartStart / hour) * hour;
-  const chartEnd = firstSlot + 24 * hour;
+  const chartEnd = firstSlot + hours * hour;
   for (let slotTime = firstSlot; slotTime < chartEnd; slotTime += hour) {
     const slot = hourlyWeather.get(slotTime);
     const hasWeather = !!(slot?.hasPrecipitation && slot.hasCloudLayers);
@@ -109,12 +122,12 @@ export function observingWindows(night, latitude, longitude) {
       };
       const sun = altitude(Body.Sun);
       const lunarAltitude = altitude(Body.Moon);
-      const illuminated = Illumination(Body.Moon, at).phase_fraction;
-      const moonlight = lunarAltitude > 0 ? illuminated : 0;
-      const conditions = hasWeather ? observingConditions(slot, sun, moonlight) : {};
+      const { phase_fraction: illuminated, phase_angle: phaseAngle } = Illumination(Body.Moon, at);
+      const lunarImpact = lunarSkyImpact(relativeMoonBrightness(phaseAngle), lunarAltitude);
+      const conditions = hasWeather ? observingConditions(slot, sun, lunarImpact) : {};
       const visual = conditions.visual ?? (hasWeather ? { blocked: true } : { unknown: true });
       const nightTime = night.chartStart != null || start < night.end;
-      moonWarning ||= nightTime && sun <= -18 && moonlight >= 0.35;
+      moonWarning ||= nightTime && sun <= -18 && lunarImpact !== 'low';
       if (sun <= -6 && nightTime) {
         if (lunarAltitude > 0) {
           const suitable = lunarAltitude >= 10 && illuminated >= 0.03;

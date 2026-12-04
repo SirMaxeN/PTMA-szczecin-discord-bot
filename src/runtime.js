@@ -60,6 +60,7 @@ export function runtime() {
     threadedDelivery,
     cameraMonitor,
     weatherPosts,
+    skyForecast,
     commands: new Commands(
       database,
       monitor,

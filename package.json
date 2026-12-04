@@ -14,7 +14,8 @@
     "forum:check": "node --env-file-if-exists=.env scripts/check-forum.js",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "build:activity": "node scripts/build-activity.js"
+    "build:activity": "node scripts/build-activity.js",
+    "preview:forecast": "node tools/preview-forecast-activity.js"
   },
   "dependencies": {
     "@resvg/resvg-js": "2.6.2",

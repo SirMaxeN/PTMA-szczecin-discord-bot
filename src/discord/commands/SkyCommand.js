@@ -1,6 +1,7 @@
 import { defer, reply } from '../interactions/responses.js';
 import { renderSkyChartPng } from '../messages/skyChart.js';
 import { skyForecastChartMessage, skyForecastMessage } from '../messages/skyForecast.js';
+import { forecastGuideRow } from '../messages/forecastGuide.js';
 
 /** /niebo: a private observing forecast, available to every member of the server. */
 export class SkyCommand {
@@ -21,9 +22,13 @@ export class SkyCommand {
           this.weatherPosts?.syncCard(interaction.guild_id, refreshedNight).catch(() => {
             console.error('Public weather card could not be refreshed.');
           });
-        const fallback = skyForecastMessage(rolling);
+        const components = [forecastGuideRow];
+        const fallback = { ...skyForecastMessage(rolling), components };
         try {
-          return skyForecastChartMessage(rolling, await renderSkyChartPng(rolling, now), fallback);
+          return {
+            ...skyForecastChartMessage(rolling, await renderSkyChartPng(rolling, now), fallback),
+            components,
+          };
         } catch {
           console.error('Sky forecast chart could not be rendered.');
           return fallback;

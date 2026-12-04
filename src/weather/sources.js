@@ -10,7 +10,6 @@ const METEOBLUE_FIELDS = {
   precipitation_probability: 'rainProbability',
   relativehumidity: 'humidity',
   temperature: 'temperature',
-  moonlight_clearsky: 'moonlight',
   seeing_arcsec: 'seeingArcsec',
 };
 

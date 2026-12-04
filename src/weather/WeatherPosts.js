@@ -1,6 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { renderSkyChartPng } from '../discord/messages/skyChart.js';
 import { skyForecastChartMessage, skyForecastMessage } from '../discord/messages/skyForecast.js';
+import { minimumGoodScore } from './nightForecast.js';
+import { forecastGuideRow } from '../discord/messages/forecastGuide.js';
 
 const hour = 3600;
 const interval = 3 * hour;
@@ -21,7 +23,12 @@ export function goodWeatherWindow(night, minimum, now, current) {
       : 0;
   for (const slot of night.hours) {
     const end = slot.time + hour;
-    if (slot.daylight || !(slot.score >= 4) || slot.time < night.start || end > night.end) {
+    if (
+      slot.daylight ||
+      !(slot.score >= minimumGoodScore) ||
+      slot.time < night.start ||
+      end > night.end
+    ) {
       start = previous = undefined;
       continue;
     }
@@ -118,6 +125,16 @@ export class WeatherPosts {
       console.error('Scheduled forecast chart could not be rendered.', error.name);
     }
     payload.components = [
+      ...(process.env.ACTIVITY_ENABLED === 'true'
+        ? [
+            {
+              type: 1,
+              components: [
+                { type: 2, style: 1, custom_id: 'sky:timeline', label: 'Prognoza 14-dniowa' },
+              ],
+            },
+          ]
+        : []),
       {
         type: 1,
         components: [
@@ -129,6 +146,7 @@ export class WeatherPosts {
           },
         ],
       },
+      forecastGuideRow,
     ];
     const route = `channels/${settings.channel}/messages`;
     if (state.card?.channel === settings.channel) {

@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { renderSkyChartPng } from '../src/discord/messages/skyChart.js';
 import { observingWindows } from '../src/weather/observingWindows.js';
+import { buildNight, MODELS } from '../src/weather/nightForecast.js';
+import { relativeMoonBrightness } from '../src/weather/lunarBrightness.js';
 
 const sample = JSON.parse(
   readFileSync(new URL('../tests/fixtures/sky-forecast-sample.json', import.meta.url)),
@@ -63,6 +65,7 @@ const scenarios = [
 ];
 
 for (const { name, illumination, weather, ...observingPreview } of scenarios) {
+  const phaseAngle = (Math.acos((2 * illumination) / 100 - 1) * 180) / Math.PI;
   const hours = sample.hours.map((slot, index) => {
     const layers = weather(index);
     const moonAboveHorizon = observingPreview.moon.some(
@@ -73,7 +76,7 @@ for (const { name, illumination, weather, ...observingPreview } of scenarios) {
       layers,
       rainShare: 0,
       uncertain: false,
-      moonlight: moonAboveHorizon ? illumination : 0,
+      moonBrightness: moonAboveHorizon ? relativeMoonBrightness(phaseAngle) : null,
       seeing: index < 5 ? 3 : 4,
       score: slot.daylight
         ? null
@@ -86,7 +89,7 @@ for (const { name, illumination, weather, ...observingPreview } of scenarios) {
     ...sample,
     hours,
     forecastFetchedAt: time(-1) * 1000,
-    observingPreview,
+    observingPreview: { ...observingPreview, illumination },
   };
   writeFileSync(
     new URL(`${name}.png`, output),
@@ -124,5 +127,56 @@ for (const { name, day, highCloud } of daylightScenarios) {
   });
   const forecast = { ...sample, start, end, hours };
   forecast.observingWindows = observingWindows(forecast, 53.43, 14.55);
+  writeFileSync(new URL(`${name}.png`, output), await renderSkyChartPng(forecast, null));
+}
+
+const lunarScenarios = [
+  { day: 17, name: '10-quarter-moon-and-wind', windy: true },
+  { day: 23, name: '11-full-moon-and-calm' },
+  {
+    day: 17,
+    name: '12-cloud-layer-colors',
+    clouds: (hour, layer) => [0, 25, 50, 75, 100, 50][(Math.floor(hour / 4) + layer) % 6],
+  },
+];
+for (const { day, name, windy, clouds } of lunarScenarios) {
+  const firstSlot = Date.UTC(2026, 11, day, 14) / 1000;
+  const times = Array.from({ length: 48 }, (_, index) => firstSlot + (index - 12) * hour);
+  const cloudCover = (time, layer) => clouds?.((time - times[0]) / hour, layer) ?? [5, 3, 8][layer];
+  const wind = (time) => {
+    const index = (time - firstSlot) / hour;
+    if (!windy || index < 3 || index >= 11) return [8, 15, 290];
+    return index < 7 ? [15, 31, 310] : [27, 49, 330];
+  };
+  const hourly = { time: times };
+  for (const model of MODELS) {
+    for (const [variable, get] of Object.entries({
+      cloud_cover_low: (time) => cloudCover(time, 0),
+      cloud_cover_mid: (time) => cloudCover(time, 1),
+      cloud_cover_high: (time) => cloudCover(time, 2),
+      precipitation: () => 0,
+      relative_humidity_2m: () => 65,
+      temperature_2m: (time) =>
+        Math.round(2 + 3 * Math.cos(((time - firstSlot) / (24 * hour)) * 2 * Math.PI)),
+      wind_speed_250hPa: () => 48,
+      wind_speed_10m: (time) => wind(time)[0],
+      wind_gusts_10m: (time) => wind(time - hour)[1],
+      wind_direction_10m: (time) => wind(time)[2],
+    })) {
+      hourly[`${variable}_${model}`] = times.map(get);
+    }
+  }
+  const daily = {
+    sunrise: [firstSlot - 7 * hour, firstSlot + 17 * hour],
+    sunset: [firstSlot + 45 * 60, firstSlot + 24 * hour + 45 * 60],
+  };
+  const site = { latitude: 53.43, longitude: 14.55 };
+  const forecast = {
+    ...sample,
+    ...buildNight({ daily, hourly }, null, new Date(firstSlot * 1000), site),
+    chartUpdatedAt: firstSlot * 1000,
+    forecastFetchedAt: (firstSlot - hour) * 1000,
+  };
+  forecast.observingWindows = observingWindows(forecast, site.latitude, site.longitude);
   writeFileSync(new URL(`${name}.png`, output), await renderSkyChartPng(forecast, null));
 }

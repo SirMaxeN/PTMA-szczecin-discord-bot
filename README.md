@@ -20,7 +20,7 @@ Use the [project map](PROJECT-MAP.md) to find the code, configuration, and scrip
 
 The **AllSky** section of `/setup` sets the notice channel and check interval. Intervals range from 15 minutes to 12 hours. The default is six hours, at 00:00, 06:00, 12:00, and 18:00. After two failed checks 30 seconds apart, the bot posts an outage notice in the selected channel and checks again every 15 minutes. It deletes the notice when the stream recovers. Manually deleting a notice suppresses it for the rest of that outage. See [docs/ACTIVITY.md](docs/ACTIVITY.md).
 
-`/niebo` returns a private observing forecast for 24 hours starting at the current hour. The scheduled channel post covers 24 hours from the current or next sunset. The forecast includes temperature, low, middle, and high cloud cover, precipitation chance, seeing, moonlight above the horizon, and an observing score from 1 to 5. High clouds count half toward the cloud score. The forecast combines Open-Meteo models, 7Timer! seeing, and jet-stream speed, with optional meteoblue data. Available weather model values are combined with a weighted average. meteoblue has the largest individual weight. Moonlight is estimated locally unless the corresponding meteoblue package supplies it. API keys are loaded from the server environment and omitted from cache keys. The command is available to members of the configured server.
+`/niebo` returns a private observing forecast for 24 hours starting at the current hour. The scheduled channel post covers 24 hours from the current or next sunset. The forecast includes temperature, cloud cover in three layers, precipitation chance, seeing, the illuminated fraction of the Moon above the horizon, and an observing score from 1 to 5. High clouds count half toward the cloud score. The forecast combines Open-Meteo models, 7Timer! seeing, and jet-stream speed, with optional meteoblue data. Available weather model values are combined with a weighted average. meteoblue has the largest individual weight. The lunar disk percentage is calculated locally. API keys are loaded from the server environment and omitted from cache keys. The command is available to members of the configured server.
 
 In `/setup` under **Prognoza obserwacyjna**, choose a channel for a silent forecast post that is edited every three hours. Good-weather alerts are separate messages without mentions. The default threshold is four consecutive hours scored 4 or 5. Alerts expire automatically, and their threshold and availability can be changed in the same panel.
 
@@ -100,9 +100,15 @@ The bot sees posts according to the forum account's permissions. Reading a topic
 
 On Windows, double-click `deploy.bat` and confirm with **Y**. It uses the project-local deployment configuration and keeps the window open so you can read the result.
 
+For the local test view, run `npm run preview:forecast` and open `local-artifacts/forecast-activity/index.html`. This file uses sample data offline. Deployments build a separate Activity entry point that loads forecast data from the server. They exclude the local preview files and generator.
+
 Copy `.deploy.example.psd1` to `.deploy.psd1`. Set your host, SSH user and port, SSH key path, application directory, Node environment path, and health check URL. `scripts/deploy.ps1` builds the Activity and runs the tests before uploading. It packages the application files, backs up the deployed code, and requests a restart. Once the health check confirms the new release, the script keeps its upload, the two preceding uploads, and the two latest rollback backups. A failed health check leaves the archives available for recovery.
 
+To restore a retained release, double-click `rollback.bat`, select an archive by number, and confirm with **Y**. It uses the same deployment configuration. It restores the application files and their production dependencies, preserving configuration, the database, and cache. If the restored release fails its health check, the script attempts to restore the previous running code. The read-only `scripts/rollback.ps1 -ListOnly` displays the available release IDs.
+
 Run `scripts/maintenance.js` every minute via cron from the application directory, using Node.js 24 and the private `.env`. The stored schedule determines when a forum check is due. Managed Node hosting starts the application through `startup.cjs`. Keep hostnames and deployment paths in private configuration.
+
+Set `DATABASE_PATH` in the same private environment file for both entry points. Managed startup uses that value when the host also injects a database path, so the HTTP process and cron share configuration, locks, and delivery state.
 
 ## Development
 

@@ -1,0 +1,158 @@
+{
+  "title": "Jak liczymy ocenę obserwacji?",
+  "button": "Jak liczymy ocenę? · tylko dla Ciebie",
+  "activityButton": "Jak liczymy ocenę?",
+  "close": "Zamknij przewodnik",
+  "description": "Ocena 1–5 opisuje warunki na noc. Paski „Co obserwować” pomagają wybrać konkretny cel.",
+  "example": {
+    "title": "Jak powstaje ocena? Przykład jednej godziny",
+    "steps": [
+      [4, "Zaczynamy od chmur", "Średnie zachmurzenie efektywne to 19%, więc zaczynamy od 4/5."],
+      [3, "Obraz drży", "Stabilność obrazu wynosi 2/5. Odejmujemy jeden punkt i zostaje 3/5."],
+      [2, "Może padać", "Ryzyko opadu wynosi 25%, więc ocena końcowa może wynieść najwyżej 2/5."]
+    ]
+  },
+  "scores": ["bardzo słabo", "słabo", "tak sobie", "dobrze", "bardzo dobrze"],
+  "cloudScale": {
+    "label": "Ocena bazowa · zachmurzenie efektywne (%)",
+    "description": "Do 10%: 5. Powyżej 10% do 25%: 4. Powyżej 25% do 50%: 3. Powyżej 50% do 75%: 2. Powyżej 75%: 1."
+  },
+  "cards": [
+    {
+      "title": "Skąd bierze się ocena 1–5",
+      "intro": "Najpierw liczymy, ile nieba zasłonią chmury. Potem sprawdzamy, co może obniżyć ocenę tej godziny.",
+      "formula": "C = 100 × [1 − (1−N) × (1−Ś) × (1−0,5W)]",
+      "cloudScale": true,
+      "rows": [
+        [
+          "Zachmurzenie C",
+          "N, Ś i W to części nieba zakryte przez chmury niskie, średnie i wysokie. Wysokie liczymy z połową siły. Warstwy mogą się nakładać, więc liczymy odsłonięte niebo przez mnożenie i odejmujemy wynik od 100%."
+        ],
+        [
+          "Przykład z chmurami",
+          "Przy 10% chmur niskich, 0% średnich i 20% wysokich po przeliczeniu zostaje 0,9 × 1 × 0,9 = 81% odsłoniętego nieba. Stąd C = 19%. Łączymy wyniki z modeli. Gdy źródło podaje tylko chmury ogółem, używamy tej wartości."
+        ],
+        [
+          "Kiedy odejmujemy punkt",
+          "Odejmujemy po jednym punkcie za stabilność obrazu 2/5 lub gorszą i za wilgotność od 95%. Jeśli występują oba warunki, odejmujemy dwa."
+        ],
+        [
+          "Kiedy ustawiamy górny limit",
+          "Od 25% ryzyka opadu ocena może mieć najwyżej 2/5, a od 50% wynosi 1/5. Wiatr i blask Księżyca też ustawiają limity. Liczy się najniższy z nich. Wynik mieści się w skali 1–5."
+        ]
+      ]
+    },
+    {
+      "title": "Jak łączymy prognozy",
+      "intro": "Każdy model podaje własną prognozę. Łączymy dostępne wyniki, a większa waga daje modelowi większy wpływ na średnią.",
+      "formula": "Średnia = Σ(waga × wartość) / Σ(wag)",
+      "rows": [
+        [
+          "Wagi źródeł",
+          "meteoblue ma wagę 12. ICON-D2, KNMI i DMI mają po 2, MET Norway ma 1,5, a pozostałe modele Open-Meteo po 1."
+        ],
+        [
+          "Dostępność",
+          "Open-Meteo dostarcza do 12 modeli. Brakujący pomiar pomijamy w danej średniej. Znak „?” pojawia się, gdy odchylenie standardowe prognoz zachmurzenia wynosi co najmniej 30 pkt proc."
+        ],
+        [
+          "Ryzyko opadu",
+          "Gdy model przewiduje co najmniej 0,1 mm opadu, jego głos to 1. Przy mniejszym opadzie to 0. Jeśli meteoblue podaje szansę w procentach, np. 20%, do średniej trafia 0,20."
+        ]
+      ]
+    },
+    {
+      "title": "Stabilność obrazu i wiatr",
+      "intro": "Seeing mówi, jak bardzo obraz drży i rozmywa się w atmosferze. Wiatr przy ziemi może dodatkowo poruszać teleskopem.",
+      "rows": [
+        [
+          "Seeing",
+          "Jeśli meteoblue podaje rozmycie, używamy go. Im mniej sekund łuku (″), tym ostrzejszy obraz. Oceny od 5 do 2 mają górne progi kolejno 1″, 1,5″, 2″ i 2,5″. Powyżej 2,5″ dajemy 1/5."
+        ],
+        [
+          "Gdy brakuje seeing meteoblue",
+          "Łączymy ocenę 7Timer! z oceną wiatru wysoko w atmosferze (250 hPa). Bierzemy zaokrągloną średnią albo tę ocenę, która jest dostępna."
+        ],
+        [
+          "Jak przeliczamy te dwa źródła",
+          "Klasy 7Timer! od 1 do 8 dają kolejno 5, 5, 5, 4, 4, 3, 2 i 1. Wiatr na 250 hPa do 72, 108 i 144 km/h daje kolejno 4, 3 i 2. Powyżej 144 km/h dajemy 1."
+        ],
+        [
+          "Obserwacje wizualne",
+          "Wiatr przy ziemi od 20 km/h lub porywy od 30 km/h ograniczają ocenę do 3/5. Przy wietrze od 30 km/h lub porywach od 45 km/h ocena ma maks. 2/5 i okna wizualne odpadają."
+        ],
+        [
+          "Astrofoto",
+          "Wiatr od 12 km/h lub porywy od 20 km/h ograniczają okno. Przy wietrze od 20 km/h lub porywach od 30 km/h okno odpada."
+        ]
+      ]
+    },
+    {
+      "title": "Jak wpływa Księżyc",
+      "intro": "Kiedy widzimy oświetloną połowę tarczy, Księżyc świeci z ok. 9% blasku pełni. Rozjaśnienie nieba zależy też od jego wysokości.",
+      "formula": "B = 10^(−0,4 × [0,026α + 0,000000004α⁴])",
+      "rows": [
+        [
+          "Blask na wykresie",
+          "B to część blasku pełni. Liczymy ją z kąta fazowego α, który wynosi 0° w pełni i ok. 90° w kwadrze. Na wykresie pokazujemy 100 × B. Procent oświetlonej tarczy znajdziesz obok nazwy Księżyca."
+        ],
+        [
+          "Wpływ na niebo",
+          "Liczymy I = B × sin(wysokości Księżyca). Wyżej nad horyzontem wpływ jest większy, a pod nim wynosi zero. Od I = 0,06 ocena ma maks. 4/5, a od 0,22 maks. 3/5."
+        ],
+        [
+          "Co nadal można oglądać",
+          "Od I = 0,06 okna na głębokie niebo są ograniczone, a astrofoto DS odpada. Przy planetach i samym Księżycu sprawdzamy ich pozycję i pogodę."
+        ]
+      ]
+    },
+    {
+      "title": "Planety i Księżyc",
+      "intro": "Najpierw sprawdzamy, czy obiekt jest wystarczająco wysoko i czy niebo jest dla niego odpowiednie. Potem sprawdzamy pogodę.",
+      "rows": [
+        [
+          "Planety",
+          "Sprawdzamy Merkurego, Wenus, Marsa, Jowisza i Saturna. Planeta musi być co najmniej 15° nad horyzontem, Słońce co najmniej 6° pod nim, a jasność planety 2,5 mag lub lepsza. Od Słońca Merkury musi być oddalony o min. 12°, a Wenus o min. 10°."
+        ],
+        [
+          "Księżyc na ciemniejszym niebie",
+          "Gdy Słońce jest co najmniej 6° pod horyzontem, wystarcza wysokość Księżyca od 10° i oświetlenie tarczy od 3%."
+        ],
+        [
+          "Księżyc na jaśniejszym niebie",
+          "Potrzeba co najmniej 15° wysokości, 15% oświetlonej tarczy i 35° odstępu od Słońca."
+        ],
+        [
+          "Pogoda dla obu",
+          "Dopuszczamy do 55% chmur niskich i średnich w każdej warstwie oraz 80% wysokich. Okno jest ograniczone już powyżej 25% niskich lub średnich albo 30% wysokich, a także przy ograniczającym wietrze, niepewnej pogodzie lub stabilności obrazu 2/5 i niższej albo bez danych o niej."
+        ]
+      ]
+    },
+    {
+      "title": "Słońce, głębokie niebo i astrofoto",
+      "intro": "Do Słońca potrzebujemy prześwitu w chmurach w dzień. Słabe galaktyki i mgławice potrzebują ciemnego nieba, a długie ekspozycje także spokojniejszej pogody.",
+      "rows": [
+        [
+          "Słońce",
+          "Słońce musi być nad horyzontem. Ryzyko opadu poniżej 10%, niskie i średnie chmury do 35%, wysokie do 50%, bez ograniczającego lub silnego wiatru. Przy optyce potrzebny jest dedykowany filtr słoneczny zamocowany z przodu."
+        ],
+        [
+          "Głębokie niebo",
+          "Słońce co najmniej 18° pod horyzontem. Niskie i średnie chmury do 25%, wysokie do 35%. Już powyżej 20% wysokich okno jest ograniczone. Tak samo przy blasku Księżyca od I = 0,06, niepewnej pogodzie lub ograniczającym wietrze."
+        ],
+        [
+          "Astrofoto DS",
+          "Słońce co najmniej 18° pod horyzontem. Ryzyko opadu poniżej 10%, niskie i średnie chmury do 12%, wysokie do 15%, stabilność obrazu od 3/5. Potrzebna jest pewna prognoza, mały wpływ Księżyca i wiatr poniżej progu wykluczającego."
+        ]
+      ]
+    }
+  ],
+  "notes": [
+    "Położenie obiektów sprawdzamy co 15 minut, korzystając z pogody dla danej godziny. Rekomendacje odpadają przy ryzyku opadu od 25%, wilgotności od 98% albo bez danych o warstwach chmur lub opadzie.",
+    "Pogodę uznajemy za niepewną, gdy modele różnią się w ocenie chmur, wilgotność wynosi co najmniej 90% albo brakuje jej pomiaru.",
+    "Najlepsze okno ogólne zaczyna się od 4/5. W dzień zamiast oceny pokazujemy znak Słońca. Temperatura i kierunek wiatru są informacyjne.",
+    "Wpływ Księżyca to szacunek. Nie uwzględnia lokalnej jasności nieba ani odległości Księżyca od wybranego obiektu."
+  ],
+  "credit": "Open-Meteo · meteoblue · 7Timer! · Astronomy Engine · krzywa fazowa Krisciunasa–Schaefera",
+  "unavailable": "Przewodnik jest chwilowo niedostępny."
+}

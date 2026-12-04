@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Przegląd prognozy · PTMA Szczecin</title>
+    <link rel="stylesheet" href="styles.css" />
+
+    <script type="module" src="live.js"></script>
+  </head>
+  <body>
+    <main>
+      <header class="masthead">
+        <div>
+          <p class="brand">PTMA SZCZECIN</p>
+          <h1>Przegląd prognozy</h1>
+          <p class="sample" role="status">Ładowanie prognozy…</p>
+        </div>
+        <aside class="best-window" hidden aria-label="Najlepsze widoczne okno od oglądanej godziny">
+          <h2>Najlepsze okno</h2>
+          <p id="best-window-time">Brak dobrego okna</p>
+          <p id="best-window-score" hidden></p>
+        </aside>
+      </header>
+      <div class="zoom" hidden role="group" aria-label="Powiększenie wykresu">
+        <button id="zoom-out" type="button" aria-label="Oddal wykres">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="M15.2 15.2l4.3 4.3M7.5 10.5h6" />
+          </svg>
+        </button>
+        <input id="zoom" type="range" value="100" step="1" aria-label="Powiększenie wykresu" />
+        <button id="zoom-in" type="button" aria-label="Powiększ wykres">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="M15.2 15.2l4.3 4.3M7.5 10.5h6M10.5 7.5v6" />
+          </svg>
+        </button>
+        <output id="zoom-value" for="zoom"></output>
+      </div>
+      <section class="chart-layout" hidden aria-label="Przegląd pogody i warunków obserwacji">
+        <div class="chart-sidebar">
+          <div class="chart-sidebar-art">
+            <img class="chart-labels" alt="Wiersze prognozy i obiekty do obserwacji" />
+            <span class="moon-detail"></span>
+            <span class="zero-reference" aria-hidden="true">0 °C</span>
+          </div>
+        </div>
+        <div class="timeline" tabindex="0" aria-label="Godziny prognozy, przewijane poziomo">
+          <div class="timeline-content">
+            <img class="chart-data" alt="Ciągły wykres prognozy i okien obserwacyjnych" />
+          </div>
+        </div>
+      </section>
+      <section class="legends" hidden aria-label="Legendy prognozy">
+        <div class="legend-scroll" tabindex="0">
+          <img
+            class="chart-legends"
+            alt="Legenda obiektów i okien obserwacyjnych, ocena obserwacji oraz objaśnienia pogody"
+          />
+        </div>
+        <!-- forecast-guide-button -->
+      </section>
+    </main>
+    <footer class="navigation" hidden aria-label="Nawigacja po prognozie">
+      <div class="overview">
+        <div class="scale-readout"><output id="selected-time" for="position"></output></div>
+        <div class="timeline-control">
+          <input
+            id="position"
+            type="range"
+            min="0"
+            max="10000"
+            step="1"
+            value="0"
+            aria-label="Przewiń prognozę"
+          />
+          <span class="timeline-thumb" aria-hidden="true"></span>
+        </div>
+        <div class="scale-labels">
+          <button id="last-night" type="button"></button>
+          <button id="now-label" type="button"></button>
+          <span id="last-day"></span>
+        </div>
+      </div>
+    </footer>
+    <!-- forecast-guide -->
+  </body>
+</html>

@@ -58,6 +58,10 @@ A check fetches the playlist, its first variant and the first chunk of the newes
 
 Configure it in `/setup` → **AllSky**: the notice channel and the interval (15 minutes to 12 hours, default 6 hours). Checks are aligned to local Europe/Warsaw times, e.g. 00:00, 06:00, 12:00 and 18:00. During an outage the bot posts one notice, refreshes its last-check time and rechecks every 15 minutes; on recovery it deletes the notice. A notice deleted by hand is not reposted during the same outage. Changing the channel moves an active notice; **Wyłącz kontrolę** stops checks and deletes it. The application timer and the per-minute cron job both run due checks under a database lock, so only one of them checks at a time.
 
+## Forecast scoring guide
+
+The 14-day forecast opens its scoring guide next to the legend in a local dialog. The forecast card and the private forecast reply offer the same guide as a private Discord attachment. Both versions use `src/locales/forecastGuide.pl.json`. Update the guide whenever scoring or observing-window criteria change. The Activity build generates the PNG alongside the frontend assets.
+
 ## Validation and dependency status
 
 Run `npm run build:activity` before `npm test`. Tests cover publishing authorization, the narrowly public viewer action, guild isolation, signed interactions, HTTP asset allowlisting and camera catalog validation. An actual Discord playback check is still required; an HTTP 200 response alone is not evidence that video plays.

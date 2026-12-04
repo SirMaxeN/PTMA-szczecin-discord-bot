@@ -7,6 +7,10 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/forecast/', ['forecast/index.html', 'text/html; charset=utf-8']],
+  ['/forecast/timeline.js', ['forecast/timeline.js', 'text/javascript; charset=utf-8']],
+  ['/forecast/live.js', ['forecast/live.js', 'text/javascript; charset=utf-8']],
+  ['/forecast/styles.css', ['forecast/styles.css', 'text/css; charset=utf-8']],
 ]);
 
 export class ActivityHttp {
@@ -18,9 +22,13 @@ export class ActivityHttp {
     bannerFile,
     enabled = false,
     assetDirectory = assetRoot,
+    forecast,
+    forecastChannel,
   }) {
     Object.assign(this, { applicationId, streamPath, enabled, assetDirectory, bannerFile });
     this.catalog = new CameraCatalog({ camerasFile, streamPath });
+    this.forecast = forecast;
+    this.forecastChannel = forecastChannel;
     this.prefixes = [`${basePath.replace(/\/$/, '')}/activity`, '/activity'];
   }
   async handle(request, response) {
@@ -31,16 +39,31 @@ export class ActivityHttp {
       this.send(response, 405, 'text/plain', 'Method not allowed');
       return true;
     }
-    const suffix = path.slice(prefix.length);
+    const suffix = path.slice(prefix.length).replace(/^\/forecast\/v-[a-f0-9]{16}\//, '/forecast/');
+    const query = new URLSearchParams(request.url.split('?')[1]);
     if (suffix === '') {
       response.writeHead(308, { Location: `${prefix}/`, 'Cache-Control': 'no-store' });
       response.end();
       return true;
     }
+    if (path === `${prefix}/forecast/`) {
+      try {
+        const version = readFileSync(new URL('forecast/version.txt', this.assetDirectory), 'utf8');
+        if (/^[a-f0-9]{16}$/.test(version)) {
+          response.writeHead(308, { Location: `./v-${version}/`, 'Cache-Control': 'no-store' });
+          response.end();
+          return true;
+        }
+      } catch {
+        // The unversioned address serves development builds that omit the manifest.
+      }
+    }
     if (suffix === '/config.json') {
+      const channel = query.get('channel');
+      const forecast = !!(this.forecast && channel && channel === this.forecastChannel?.());
       let cameras;
       try {
-        cameras = this.catalog.list();
+        cameras = forecast ? [] : this.catalog.list();
       } catch {
         this.send(
           response,
@@ -58,7 +81,35 @@ export class ActivityHttp {
           applicationId: this.applicationId,
           cameras,
           enabled: this.enabled,
+          ...(forecast ? { forecast: true } : {}),
         }),
+        request.method === 'HEAD',
+      );
+      return true;
+    }
+    if (suffix === '/forecast/data.json' && this.enabled && this.forecast) {
+      try {
+        const { metadata } = await this.forecast.snapshot();
+        this.send(
+          response,
+          200,
+          'application/json; charset=utf-8',
+          JSON.stringify(metadata),
+          request.method === 'HEAD',
+        );
+      } catch {
+        this.send(response, 503, 'application/json', '{}', request.method === 'HEAD');
+      }
+      return true;
+    }
+    const forecastImage = /^\/forecast\/(labels|timeline|legends)\.png$/.exec(suffix);
+    if (forecastImage && this.enabled && this.forecast) {
+      const image = this.forecast.image(query.get('v'), forecastImage[1]);
+      this.send(
+        response,
+        image ? 200 : 404,
+        image ? 'image/png' : 'text/plain',
+        image ?? 'Not found',
         request.method === 'HEAD',
       );
       return true;

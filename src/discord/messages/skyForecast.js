@@ -18,7 +18,7 @@ export function skyForecastMessage(night) {
     const temperature = item.temperature === null ? '—' : `${item.temperature}`;
     const rain = item.rainShare > 0 ? `${Math.round(item.rainShare * 100)}%` : '—';
     const seeing = item.seeing === null ? '—' : `${item.seeing}/5`;
-    const moon = item.moonlight ? `${item.moonlight}` : '—';
+    const moon = Number.isFinite(item.moonlight) ? String(item.moonlight) : '—';
     const score = item.daylight
       ? '☀️'
       : `${marks[item.score]}${item.score}${item.uncertain ? '?' : ''}`;
@@ -41,7 +41,7 @@ export function skyForecastMessage(night) {
       ...(best
         ? [`Najlepiej: **${hour(best.start)}-${hour(best.end)}** (ocena ${best.score}/5).`]
         : []),
-      'Ocena: 5 doskonale · 4 akceptowalnie · 3 mogą być trudności · 2 na własne ryzyko · 1 beznadzieja. N/Ś/W — chmury niskie/średnie/wysokie; wysokie (cirrus) obniżają ocenę o połowę słabiej. See — seeing 1–5. Ks% — światło Księżyca nad horyzontem. Opad — szansa opadu. „?” — źródła się różnią. ☀️ — dzień.',
+      'Ocena: 5 doskonale · 4 akceptowalnie · 3 mogą być trudności · 2 na własne ryzyko · 1 beznadzieja. N/Ś/W — chmury niskie/średnie/wysokie; wysokie (cirrus) obniżają ocenę o połowę słabiej. See — seeing 1–5. Ks% — oświetlona część tarczy, nie jasność. Opad — szansa opadu. „?” — źródła się różnią. ☀️ — dzień.',
       creditLine(night),
     ].join('\n'),
     flags: 64,

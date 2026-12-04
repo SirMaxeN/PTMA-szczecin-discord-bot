@@ -7,7 +7,7 @@ import { Database } from '../src/storage/Database.js';
 import { Commands } from '../src/discord/Commands.js';
 import { goodWeatherWindow, WeatherPosts } from '../src/weather/WeatherPosts.js';
 
-import { renderSkyChart } from '../src/discord/messages/skyChart.js';
+import { renderSkyChart, renderSkyTimelinePng } from '../src/discord/messages/skyChart.js';
 
 const sample = JSON.parse(
   readFileSync(new URL('./fixtures/sky-forecast-sample.json', import.meta.url)),
@@ -91,6 +91,12 @@ test('a changing forecast edits one alert, then deletes it when conditions no lo
 });
 
 test('setup enables a weather channel and the persistent job edits one silent card and expires one alert', async (t) => {
+  const previousActivity = process.env.ACTIVITY_ENABLED;
+  process.env.ACTIVITY_ENABLED = 'true';
+  t.after(() => {
+    if (previousActivity === undefined) delete process.env.ACTIVITY_ENABLED;
+    else process.env.ACTIVITY_ENABLED = previousActivity;
+  });
   const directory = mkdtempSync(join(tmpdir(), 'weather-posts-'));
   const database = new Database(join(directory, 'state.sqlite'));
   const cron = new Database(join(directory, 'state.sqlite'));
@@ -148,9 +154,13 @@ test('setup enables a weather channel and the persistent job edits one silent ca
   assert.equal(requests[0].body.flags, 4096);
   assert.equal(requests[0].files[0].contentType, 'image/png');
   assert.deepEqual(requests[0].body.embeds, []);
-  const openButton = requests[0].body.components[0].components[0];
+  const [timelineRow, openRow, guideRow] = requests[0].body.components;
+  assert.equal(timelineRow.components[0].custom_id, 'sky:timeline');
+  assert.equal(timelineRow.components[0].label, 'Prognoza 14-dniowa');
+  const openButton = openRow.components[0];
   assert.equal(openButton.custom_id, 'sky:open');
   assert.equal(openButton.label, 'Pokaż prognozę na 24 h od teraz · tylko dla Ciebie');
+  assert.equal(guideRow.components[0].custom_id, 'sky:guide');
   assert.doesNotMatch(requests[0].body.content, /zobaczysz tylko Ty/);
   assert.match(requests[1].body.content, /dobre warunki do obserwacji/);
   assert.equal(requests[1].files[0].contentType, 'image/png');
@@ -165,7 +175,7 @@ test('setup enables a weather channel and the persistent job edits one silent ca
   assert.deepEqual(privateForecast.response, { type: 5, data: { flags: 64 } });
   const forecastReply = await privateForecast.complete();
   assert.equal(forecastReply.files[0].contentType, 'image/png');
-  assert.equal(forecastReply.components, undefined);
+  assert.deepEqual(forecastReply.components, [guideRow]);
   assert.equal(fetches, 2);
 
   await cronJob.run(date(sample.start + 3 * hour - 1));
@@ -258,9 +268,35 @@ test('the alert chart draws two hours of context and highlights the selected int
 });
 
 test('the chart labels cached source data in Warsaw time independently of render time', () => {
-  const forecast = { ...sample, forecastFetchedAt: Date.UTC(2026, 11, 3, 10, 5) };
-  assert.match(
-    renderSkyChart(forecast, date(sample.end)),
-    /Dane Open-Meteo pobrano · 3 grudnia o 11:05/,
+  const forecast = {
+    ...sample,
+    forecastFetchedAt: Date.UTC(2026, 11, 3, 10, 5),
+    chartUpdatedAt: Date.UTC(2026, 11, 3, 11, 30),
+  };
+  const svg = renderSkyChart(forecast, date(sample.end));
+  assert.match(svg, /Wykres z 3 grudnia o 12:30 · Dane Open-Meteo pobrano · 3 grudnia o 11:05/);
+  assert.match(svg, /M 466 150 L 466 607" stroke="#9ab4d8" stroke-width="3"/);
+  assert.match(svg, /y="150"[^>]+fill="#d9efff" fill-opacity="0.22"/);
+  assert.ok(svg.indexOf('>Wysokie<') < svg.indexOf('>Średnie<'));
+  assert.ok(svg.indexOf('>Średnie<') < svg.indexOf('>Niskie<'));
+  assert.match(svg, /Blask Księżyca · szacunek jasności z kąta fazowego/);
+});
+
+test('the continuous forecast uses one aligned set of labels and standalone legends', async () => {
+  const { labels, timeline, legends, sidebarBands } = await renderSkyTimelinePng(
+    {
+      ...sample,
+      chartStart: sample.start,
+      hours: [
+        ...sample.hours,
+        ...sample.hours.map((slot) => ({ ...slot, time: slot.time + 24 * hour })),
+      ],
+    },
+    date(sample.end),
   );
+  assert.equal(labels.readUInt32BE(16), 175);
+  assert.equal(timeline.readUInt32BE(16), 2 * 873);
+  assert.equal(timeline.readUInt32BE(20), labels.readUInt32BE(20));
+  assert.ok(sidebarBands.every(({ inkWidth }) => inkWidth > 0 && inkWidth <= 175));
+  assert.equal(legends.readUInt32BE(16), 1080);
 });

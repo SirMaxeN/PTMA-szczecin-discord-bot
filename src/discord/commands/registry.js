@@ -6,6 +6,7 @@ import { CommandAccess } from '../interactions/CommandAccess.js';
 import { SetupViews } from '../views/SetupViews.js';
 import { SetupCommand } from './SetupCommand.js';
 import { ForumFetchCommand } from './ForumFetchCommand.js';
+import { forecastGuideAction, openForecastGuide } from '../messages/forecastGuide.js';
 
 export const commandDefinitions = [
   {
@@ -82,12 +83,32 @@ export function createCommandRegistry(
     cameraMonitor,
     weatherPosts,
   );
+  const openTimeline = (interaction) => {
+    if (
+      process.env.ACTIVITY_ENABLED !== 'true' ||
+      !skyForecast ||
+      !allowedGuild ||
+      interaction.guild_id !== allowedGuild ||
+      !interaction.member?.user ||
+      interaction.message?.author?.id !== interaction.application_id ||
+      !interaction.message?.author?.bot ||
+      !interaction.channel_id ||
+      interaction.channel_id !== database.weatherPost(allowedGuild).channel
+    )
+      return {
+        type: 4,
+        data: { content: 'Prognoza 14-dniowa jest dostępna na kanale prognozy.', flags: 64 },
+      };
+    return { type: 12 };
+  };
   return {
     access,
     publicCommands: new Map([['niebo', (interaction) => sky.execute(interaction)]]),
     publicComponents: new Map([
       ['allsky:open', (interaction) => skycam.open(interaction, allowedGuild)],
       ['sky:open', (interaction) => sky.execute(interaction)],
+      ['sky:timeline', openTimeline],
+      [forecastGuideAction, (interaction) => openForecastGuide(interaction, allowedGuild)],
     ]),
     commands: new Map([
       ['skycam', (interaction) => skycam.execute(interaction)],

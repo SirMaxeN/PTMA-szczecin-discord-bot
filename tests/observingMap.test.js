@@ -244,3 +244,48 @@ test('the Activity basemap accepts regional OpenFreeMap resources and rejects ar
     'https://tiles.openfreemap.org/planet/20261122_124456_pt/0/0/0.pbf',
   ]);
 });
+
+test('the Activity basemap keeps viewed resources on disk for 30 days and serves them while offline', async () => {
+  const { mkdtemp, rm, readdir, utimes } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { pathToFileURL } = await import('node:url');
+  const folder = await mkdtemp(join(tmpdir(), 'basemap-'));
+  try {
+    let online = true;
+    let requests = 0;
+    const basemap = new ObservingBasemap(
+      async () => {
+        requests++;
+        return online ? new Response('tile') : new Response('', { status: 503 });
+      },
+      pathToFileURL(folder + '/'),
+    );
+    const served = [];
+    const send = (code, type, body) => (served.push([code, String(body)]), code);
+    const tile = '/planet/20261122_124456_pt/5/17/10.pbf';
+    assert.equal(await basemap.serve(tile, send), 200);
+    assert.equal(await basemap.serve(tile, send), 200);
+    assert.equal(requests, 1);
+
+    const [name] = (await readdir(folder)).filter((file) => !file.endsWith('.tmp'));
+    const monthAgo = new Date(Date.now() - 31 * 86400000);
+    await utimes(join(folder, name), monthAgo, monthAgo);
+    online = false;
+    assert.equal(await basemap.serve(tile, send), 200);
+    assert.equal(requests, 2);
+    assert.deepEqual(served.at(-1), [200, 'tile']);
+    assert.equal(await basemap.serve('/planet/20261122_124456_pt/5/18/10.pbf', send), 503);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test('the European light atlas serves only its own resolutions and extent', async () => {
+  const { lightTileRange, readLightTile } = await import('../tools/observing-map-light.js');
+  const directory = new URL('./not-used/', import.meta.url);
+  assert.deepEqual(lightTileRange(6), { x: [29, 39], y: [13, 25] });
+  assert.equal(await readLightTile(directory, 7, 60, 40), null);
+  assert.equal(await readLightTile(directory, 6, 1, 1), null);
+  assert.equal(await readLightTile(directory, 3, 9, 9), null);
+});

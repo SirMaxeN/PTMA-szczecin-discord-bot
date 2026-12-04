@@ -15,6 +15,65 @@ const unproject = (x, y) => [
   (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / worldSize))) * 180) / Math.PI,
 ];
 
+// Wider view for panning beyond the 300 km circle. The atlas has 1024 px tiles at
+// resolutions 3 to 6, which Leaflet shows at map zooms 5 to 8.
+export const europeBounds = { west: -12, east: 42, south: 34, north: 71 };
+export const lightResolutions = [3, 4, 5, 6];
+
+function tileName(level, x, y) {
+  return `tile_${level}_${x}_${y}.png`;
+}
+
+/** Reads an atlas tile from the versioned disk cache, downloading it once. */
+async function tileBytes(cache, name) {
+  const file = new URL(name, cache);
+  try {
+    return await readFile(file);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  // The atlas omits tiles that contain only sea; remember them instead of asking again.
+  const missing = new URL(`${name}.missing`, cache);
+  if (
+    await readFile(missing).then(
+      () => true,
+      () => false,
+    )
+  )
+    return null;
+  const response = await fetch(new URL(name, atlas), { signal: AbortSignal.timeout(20000) });
+  if (response.status === 404) {
+    await writeFile(missing, '');
+    return null;
+  }
+  if (!response.ok) throw new Error(`The light atlas returned HTTP ${response.status}.`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  await writeFile(file, bytes);
+  return bytes;
+}
+
+/** Tile column and row ranges covering the wider European view at one resolution. */
+export function lightTileRange(level) {
+  const count = 2 ** level;
+  const column = (lon) => Math.floor(((lon + 180) / 360) * count);
+  const row = (lat) =>
+    Math.floor((0.5 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / (2 * Math.PI)) * count);
+  return {
+    x: [column(europeBounds.west), column(europeBounds.east)],
+    y: [row(europeBounds.north), row(europeBounds.south)],
+  };
+}
+
+/** Returns one atlas tile of the European view, or null outside it. */
+export async function readLightTile(directory, level, x, y) {
+  if (!lightResolutions.includes(level)) return null;
+  const range = lightTileRange(level);
+  if (x < range.x[0] || x > range.x[1] || y < range.y[0] || y > range.y[1]) return null;
+  const cache = new URL('lorenz-2025/', directory);
+  await mkdir(cache, { recursive: true });
+  return tileBytes(cache, tileName(level, x, y));
+}
+
 export async function readLightOverlay(directory) {
   const cache = new URL('lorenz-2025/', directory);
   await mkdir(cache, { recursive: true });
@@ -34,20 +93,8 @@ export async function readLightOverlay(directory) {
   const tiles = new Map(
     await Promise.all(
       entries.map(async ([x, y]) => {
-        const name = `tile_${resolution}_${x}_${y}.png`;
-        const file = new URL(name, cache);
-        let bytes;
-        try {
-          bytes = await readFile(file);
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw error;
-          const response = await fetch(new URL(name, atlas), {
-            signal: AbortSignal.timeout(20000),
-          });
-          if (!response.ok) throw new Error(`The light atlas returned HTTP ${response.status}.`);
-          bytes = Buffer.from(await response.arrayBuffer());
-          await writeFile(file, bytes);
-        }
+        const bytes = await tileBytes(cache, tileName(resolution, x, y));
+        if (!bytes) throw new Error('The regional light atlas tile is missing.');
         return [`${x}/${y}`, PNG.sync.read(bytes)];
       }),
     ),

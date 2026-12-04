@@ -104,7 +104,7 @@ For the local test view, run `npm run preview:forecast` and open `local-artifact
 
 For the observational map prototype, save an authorised My Maps KML export as `local-artifacts/observing-map/ptma-sites.kml` and run `npm run preview:observing-map`. The prototype binds to `http://127.0.0.1:4174/`. Use `npm run preview:observing-map -- --card-only` for the PNG. The first run downloads and caches the Natural Earth basemap and the regional Light Pollution Atlas raster. Weather is synthetic. Optionally set `DARKSKYSITES_API_KEY` in the private environment for credited SQM estimates cached for the map catalog. The prototype keeps the export, raster, and point cache under the ignored `local-artifacts/` directory.
 
-The interactive map uses OpenFreeMap as its street basemap and requires no Google Cloud account or key.
+The interactive map uses OpenFreeMap as its street basemap and requires no Google Cloud account or key. The server caches basemap resources on disk for 30 days. Run `node --env-file-if-exists=.env scripts/prefetch-basemap.js` on the host to download the whole region in advance.
 
 For the Discord map, place a reviewed site export containing site names and point coordinates in `data/observing-map/ptma-sites.kml` and enable AstroBot's Activity. The runtime exposes live Open-Meteo results and keeps the original data timestamp on fallback. In Discord, use `/setup` → **Mapa obserwacyjna** to inherit the weather channel or select a different one. Publication starts disabled. The card launches the map in the same Discord application as AllSky and the forecast. On mobile, the map requests portrait orientation while AllSky and the forecast request landscape.
 

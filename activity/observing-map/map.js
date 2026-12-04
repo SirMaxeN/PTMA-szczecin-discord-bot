@@ -47,6 +47,9 @@ async function openMap() {
       : 'Open-Meteo · wygładzenie między obszarami';
   }
   document.querySelector('.layout').hidden = false;
+  // Leaflet draws vector layers only slightly beyond the view and repaints after a pan.
+  // A wide margin keeps the dimmed mask, circle and areas drawn while members drag the map.
+  L.Renderer.prototype.options.padding = 1.5;
   const map = L.map('map', {
     attributionControl: false,
     zoomSnap: 0.25,
@@ -55,23 +58,27 @@ async function openMap() {
   });
   const stops = data.boundary.map(([lon, lat]) => [lat, lon]);
   const extent = L.latLngBounds(stops);
+  // Unchecking "Pokaż 300 km" opens the wider European view of the light atlas.
+  const europe = L.latLngBounds([
+    [34, -12],
+    [71, 42],
+  ]);
+  const scope = get('scope-300');
+  let wide = false;
   const fitMap = () => {
     map.invalidateSize();
+    if (wide) return;
     map.setMinZoom(1);
     map.fitBounds(extent, { padding: [20, 20], animate: false });
-    map.setMaxBounds(extent.pad(0.18));
+    // Members may pan into the dimmed area around the circle, about half its width.
+    map.setMaxBounds(extent.pad(0.75));
     map.setMinZoom(map.getZoom());
-    map.dragging.disable();
+    map.dragging.enable();
   };
-  get('reset-map').addEventListener('click', fitMap);
-  map.on('zoomend', () => {
-    if (map.getZoom() > map.getMinZoom() + 0.01) map.dragging.enable();
-    else map.dragging.disable();
-  });
   fitMap();
   new ResizeObserver(([entry]) => {
     if (!entry.contentRect.width || !entry.contentRect.height) return;
-    if (map.getZoom() <= map.getMinZoom() + 0.01) fitMap();
+    if (!wide && map.getZoom() <= map.getMinZoom() + 0.01) fitMap();
     else map.invalidateSize();
   }).observe(get('map'));
   const pane = (name, z, interactive = false) => {
@@ -111,25 +118,20 @@ async function openMap() {
   const maskPane = pane('scope-mask', 380);
   const regionPane = pane('forecast-areas', 410, true);
   const siteAreaPane = pane('site-areas', 420, true);
-  L.polygon(
-    [
-      [
-        [78, -55],
-        [78, 70],
-        [26, 70],
-        [26, -55],
-      ],
-      stops,
-    ],
-    {
-      pane: maskPane,
-      stroke: false,
-      fillColor: '#0c1323',
-      fillOpacity: 0.48,
-      interactive: false,
-    },
-  ).addTo(map);
-  L.polyline(stops, {
+  const world = [
+    [84, -179],
+    [84, 179],
+    [-84, 179],
+    [-84, -179],
+  ];
+  const mask = L.polygon([world, stops], {
+    pane: maskPane,
+    stroke: false,
+    fillColor: '#0c1323',
+    fillOpacity: 0.48,
+    interactive: false,
+  }).addTo(map);
+  const outline = L.polyline(stops, {
     pane: maskPane,
     color: '#b3c2d8',
     opacity: 0.8,
@@ -137,14 +139,43 @@ async function openMap() {
     dashArray: '5 5',
     interactive: false,
   }).addTo(map);
-
+  // The 300 km circle scaled about its centre in Web Mercator, for the reveal animation.
+  const crs = L.CRS.EPSG3857;
+  const middle = crs.project(L.latLng(data.center.lat, data.center.lon));
+  const projectedStops = stops.map((point) => crs.project(L.latLng(point)));
+  const scaledStops = (factor) =>
+    projectedStops.map((point) => {
+      const { lat, lng } = crs.unproject(point.subtract(middle).multiplyBy(factor).add(middle));
+      return [Math.max(-84, Math.min(84, lat)), lng];
+    });
+  let scopeFactor = 1;
+  // The light pane is clipped only while the circle grows or shrinks.
+  let clipping = false;
   const lightToggle = get('light-layer');
+  const lightPaneElement = map.getPane(lightPane);
+  // Clips the light pane to the scaled circle while the reveal animation runs.
+  function clipLight() {
+    if (!clipping || scopeFactor === null) {
+      lightPaneElement.style.clipPath = '';
+      return;
+    }
+    const points = scaledStops(scopeFactor).map((point) => {
+      const { x, y } = map.latLngToLayerPoint(point);
+      return `${x.toFixed(1)}px ${y.toFixed(1)}px`;
+    });
+    lightPaneElement.style.clipPath = `polygon(${points.join(',')})`;
+  }
+  let regionalLight = null;
+  let europeanLight = null;
+  let showLight = () => {};
   if (data.light) {
     const defaultOpacity = 0.43;
+    // The regional image has its alpha reduced to 72 % on the server; match it for tiles.
+    const tileAlpha = 0.72;
     const lightControl = get('light-control');
     const lightOpacity = get('light-opacity');
     const { west, north, east, south } = data.light.bounds;
-    const light = L.imageOverlay(
+    regionalLight = L.imageOverlay(
       asset('light.png'),
       [
         [south, west],
@@ -152,7 +183,7 @@ async function openMap() {
       ],
       { pane: lightPane, opacity: defaultOpacity },
     );
-    light.addTo(map);
+    regionalLight.addTo(map);
     const projection = L.CRS.EPSG3857;
     const start = projection.project(L.latLng(north, west));
     const end = projection.project(L.latLng(south, east));
@@ -160,19 +191,35 @@ async function openMap() {
       const { x, y } = projection.project(L.latLng(point));
       return `${((x - start.x) / (end.x - start.x)) * 100}% ${((y - start.y) / (end.y - start.y)) * 100}%`;
     });
-    light.getElement().style.clipPath = `polygon(${path.join(',')})`;
+    regionalLight.getElement().style.clipPath = `polygon(${path.join(',')})`;
+    // Atlas tiles are 1024 px at resolutions 3 to 6, which match map zooms 5 to 8.
+    europeanLight = L.tileLayer(asset('light/') + '{z}/{x}/{y}.png', {
+      pane: lightPane,
+      tileSize: 1024,
+      zoomOffset: -2,
+      minNativeZoom: 5,
+      maxNativeZoom: 8,
+      bounds: europe,
+      opacity: defaultOpacity * tileAlpha,
+    });
     get('light-credit').href = data.light.legend;
     get('light-credit').textContent = data.light.credit;
-    function showLight() {
-      if (lightToggle.checked) light.addTo(map);
-      else light.remove();
-      lightControl.hidden = !lightToggle.checked;
-      get('light-legend').hidden = !lightToggle.checked;
-    }
+    showLight = () => {
+      const visible = lightToggle.checked;
+      const active = wide ? europeanLight : regionalLight;
+      const inactive = wide ? regionalLight : europeanLight;
+      if (inactive !== active && map.hasLayer(inactive)) inactive.remove();
+      if (visible) active.addTo(map);
+      else active.remove();
+      lightControl.hidden = !visible;
+      get('light-legend').hidden = !visible;
+    };
     function setLightOpacity() {
       const offset = (Number(lightOpacity.value) - 50) / 50;
       const span = offset < 0 ? defaultOpacity : 1 - defaultOpacity;
-      light.setOpacity(defaultOpacity + offset * span);
+      const opacity = defaultOpacity + offset * span;
+      regionalLight.setOpacity(opacity);
+      europeanLight.setOpacity(opacity * tileAlpha);
     }
     lightToggle.addEventListener('change', showLight);
     lightOpacity.addEventListener('input', setLightOpacity);
@@ -184,6 +231,101 @@ async function openMap() {
     get('light-credit').textContent = 'Atlas jasności nieba chwilowo niedostępny';
     get('light-legend').querySelector('.brightness-scale').hidden = true;
   }
+
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let animation = 0;
+  function drawScope() {
+    if (scopeFactor === null) return;
+    const ring = scaledStops(scopeFactor);
+    mask.setLatLngs([world, ring]);
+    outline.setLatLngs(ring);
+    clipLight();
+  }
+  // Scale that makes the circle cover the whole visible map.
+  function coveringFactor() {
+    const size = map.getSize();
+    const centre = map.latLngToContainerPoint([data.center.lat, data.center.lon]);
+    const edge = map.latLngToContainerPoint(stops[0]);
+    const radius = centre.distanceTo(edge) || 1;
+    const corners = [
+      [0, 0],
+      [size.x, 0],
+      [0, size.y],
+      [size.x, size.y],
+    ];
+    const farthest = Math.max(...corners.map(([x, y]) => centre.distanceTo([x, y])));
+    return Math.max(1.05, (farthest / radius) * 1.05);
+  }
+  function animateScope(from, to, done) {
+    const id = ++animation;
+    const duration = reducedMotion ? 0 : 900;
+    const started = performance.now();
+    const step = (now) => {
+      if (id !== animation) return;
+      const progress = duration ? Math.min(1, (now - started) / duration) : 1;
+      // Ease in and out so the circle starts and settles gently.
+      const eased = progress < 0.5 ? 2 * progress ** 2 : 1 - (-2 * progress + 2) ** 2 / 2;
+      scopeFactor = from + (to - from) * eased;
+      drawScope();
+      if (progress < 1) requestAnimationFrame(step);
+      else done();
+    };
+    requestAnimationFrame(step);
+  }
+  map.on('zoomend viewreset', clipLight);
+  function whenTilesReady(layer, ready) {
+    if (!layer || !map.hasLayer(layer) || !layer.isLoading()) return ready();
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      layer.off('load', finish);
+      ready();
+    };
+    layer.on('load', finish);
+    setTimeout(finish, 2500);
+  }
+  scope.addEventListener('change', () => {
+    // The view jumps under the pointer, so hover labels would otherwise stay open.
+    map.eachLayer((layer) => layer.closeTooltip?.());
+    if (!scope.checked) {
+      wide = true;
+      scopeFactor = 1;
+      clipping = true;
+      clipLight();
+      showLight();
+      if (regionalLight && lightToggle.checked) regionalLight.addTo(map);
+      map.setMaxBounds(europe.pad(0.05));
+      map.setMinZoom(3);
+      map.dragging.enable();
+      whenTilesReady(europeanLight, () => {
+        if (!wide) return;
+        regionalLight?.remove();
+        animateScope(1, coveringFactor(), () => {
+          mask.remove();
+          outline.remove();
+          scopeFactor = null;
+          clipping = false;
+          clipLight();
+        });
+      });
+    } else {
+      wide = false;
+      fitMap();
+      scopeFactor = coveringFactor();
+      clipping = true;
+      mask.addTo(map);
+      outline.addTo(map);
+      drawScope();
+      animateScope(scopeFactor, 1, () => {
+        if (wide) return;
+        showLight();
+        scopeFactor = 1;
+        clipping = false;
+        clipLight();
+      });
+    }
+  });
   const townPane = pane('towns', 445);
   for (const town of data.towns) {
     L.marker([town.lat, town.lon], {
@@ -341,8 +483,8 @@ async function openMap() {
       const url = new URL('https://www.google.com/maps/dir/');
       url.search = new URLSearchParams({
         api: '1',
+        // Without dir_action=navigate, Google Maps shows the route instead of starting guidance.
         destination: `${site.lat},${site.lon}`,
-        dir_action: 'navigate',
       });
       directions.href = url.href;
     } else {
@@ -411,7 +553,8 @@ async function openMap() {
     }
     showAreaLabels();
   });
-  map.on('zoomstart', () => {
+  // Hover labels follow the pointer; dragging passes over many areas without mouseout.
+  map.on('zoomstart dragstart drag', () => {
     for (const layer of regionLayers.values()) layer.closeTooltip();
   });
   map.on('moveend', showAreaLabels);

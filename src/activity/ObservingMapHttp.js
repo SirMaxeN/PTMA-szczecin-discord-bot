@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { ObservingBasemap } from './ObservingBasemap.js';
+import { readLightTile } from '../../tools/observing-map-light.js';
 
 const assets = new Map([
   ['/', ['observing-map/index.html', 'text/html']],
@@ -30,7 +31,10 @@ const png = 'image/png';
 export class ObservingMapHttp {
   constructor(map, directory, applicationId) {
     Object.assign(this, { map, directory, applicationId });
-    this.basemap = new ObservingBasemap();
+    this.basemap = new ObservingBasemap(
+      fetch,
+      map.directory ? new URL('basemap-cache/', map.directory) : null,
+    );
   }
 
   async handle(request, response, suffix, query, prefix) {
@@ -67,6 +71,14 @@ export class ObservingMapHttp {
       if (assets.has(path)) return await serve(assets.get(path));
       if (path.startsWith('/basemap/'))
         return await this.basemap.serve(path.slice('/basemap'.length), send);
+      const lightTile = /^\/light\/([3-6])\/(\d{1,3})\/(\d{1,3})\.png$/.exec(path);
+      if (lightTile) {
+        const [level, x, y] = lightTile.slice(1).map(Number);
+        const bytes = await readLightTile(this.map.directory, level, x, y);
+        return bytes
+          ? send(200, png, bytes, 'public, max-age=2592000')
+          : send(404, 'text/plain', 'Not found');
+      }
       const forecast = /^\/forecast\/(region-(?:75-[-\d]+|ptma-[\da-f]{12}))\/([a-z.]+)?$/.exec(
         path,
       );

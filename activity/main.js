@@ -72,6 +72,8 @@ async function connect(applicationId) {
 
 function showView(view, cameras) {
   if (sdk?.platform === 'mobile') {
+    // Discord's mobile client floats its Activity title and Leave button over the top edge.
+    document.documentElement.classList.add('discord-mobile');
     const { PORTRAIT, LANDSCAPE, UNLOCKED } = Common.OrientationLockStateTypeObject;
     void sdk.commands
       .setOrientationLockState({

@@ -22,10 +22,25 @@ body {
 [hidden] {
   display: none !important;
 }
+/* Keep embedded views clear of the phone's notch and Discord's mobile overlay.
+   Discord's mobile client sets --sait/--saib/--sail/--sair; env() covers browsers.
+   The floating Activity title and Leave button are not part of the safe area, so
+   phones also reserve --overlay-top for them. */
+:root {
+  --overlay-top: 0px;
+  --inset-top: max(env(safe-area-inset-top, 0px), var(--sait, 0px), var(--overlay-top));
+  --inset-right: max(env(safe-area-inset-right, 0px), var(--sair, 0px));
+  --inset-bottom: max(env(safe-area-inset-bottom, 0px), var(--saib, 0px));
+  --inset-left: max(env(safe-area-inset-left, 0px), var(--sail, 0px));
+}
+:root.discord-mobile {
+  --overlay-top: 48px;
+}
 .forecast-frame {
   display: block;
-  width: 100%;
-  height: 100dvh;
+  width: calc(100% - var(--inset-left) - var(--inset-right));
+  height: calc(100dvh - var(--inset-top) - var(--inset-bottom));
+  margin: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
   border: 0;
 }
 

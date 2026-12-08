@@ -30,7 +30,9 @@ export class Database {
       CREATE TABLE IF NOT EXISTS weather_posts(
         guild TEXT PRIMARY KEY, channel TEXT, alerts INTEGER NOT NULL DEFAULT 1,
         duration INTEGER NOT NULL DEFAULT 4,
-        state TEXT NOT NULL DEFAULT '{}'
+        state TEXT NOT NULL DEFAULT '{}',
+        alert_minute INTEGER NOT NULL DEFAULT 630,
+        alert_sites INTEGER NOT NULL DEFAULT 1
       );
       CREATE TABLE IF NOT EXISTS weather_cache(key TEXT PRIMARY KEY,fetched INTEGER NOT NULL,body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS observing_map_posts(
@@ -68,6 +70,13 @@ export class Database {
         'ALTER TABLE notification_options ADD COLUMN content_limit INTEGER NOT NULL DEFAULT 500',
       );
     }
+    const weatherColumns = this.db.prepare('PRAGMA table_info(weather_posts)').all();
+    if (!weatherColumns.some((column) => column.name === 'alert_minute'))
+      this.db.exec(
+        'ALTER TABLE weather_posts ADD COLUMN alert_minute INTEGER NOT NULL DEFAULT 630',
+      );
+    if (!weatherColumns.some((column) => column.name === 'alert_sites'))
+      this.db.exec('ALTER TABLE weather_posts ADD COLUMN alert_sites INTEGER NOT NULL DEFAULT 1');
   }
   topic(guild, channel, topicUrl) {
     return this.db
@@ -210,6 +219,8 @@ export class Database {
         alerts: 1,
         duration: 4,
         state: '{}',
+        alert_minute: 630,
+        alert_sites: 1,
       }
     );
   }
@@ -221,12 +232,14 @@ export class Database {
     this.db
       .prepare(
         `
-      INSERT INTO weather_posts(guild, channel, alerts, duration) VALUES(?,?,?,?)
+      INSERT INTO weather_posts(guild, channel, alerts, duration, alert_minute, alert_sites)
+      VALUES(?,?,?,?,?,?)
       ON CONFLICT(guild) DO UPDATE SET channel=excluded.channel, alerts=excluded.alerts,
-        duration=excluded.duration
+        duration=excluded.duration, alert_minute=excluded.alert_minute,
+        alert_sites=excluded.alert_sites
     `,
       )
-      .run(guild, row.channel, row.alerts, row.duration);
+      .run(guild, row.channel, row.alerts, row.duration, row.alert_minute, row.alert_sites);
   }
   saveWeatherPostState(guild, state) {
     this.db

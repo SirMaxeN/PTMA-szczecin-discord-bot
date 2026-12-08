@@ -75,6 +75,8 @@ export function runtime() {
         )
       : null;
   const mapPosts = new ObservingMapPosts(database, discord, observingMap);
+  // Alerts list the map's PTMA sites with a good window in the same night.
+  weatherPosts.map = observingMap;
   return {
     database,
     discord,

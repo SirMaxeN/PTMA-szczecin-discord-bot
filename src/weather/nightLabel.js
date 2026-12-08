@@ -1,5 +1,9 @@
 const zone = 'Europe/Warsaw';
-const dayMonth = new Intl.DateTimeFormat('pl-PL', { timeZone: zone, day: 'numeric', month: 'long' });
+const dayMonth = new Intl.DateTimeFormat('pl-PL', {
+  timeZone: zone,
+  day: 'numeric',
+  month: 'long',
+});
 const dayOnly = new Intl.DateTimeFormat('pl-PL', { timeZone: zone, day: 'numeric' });
 const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: zone });
 const clock = new Intl.DateTimeFormat('pl-PL', {

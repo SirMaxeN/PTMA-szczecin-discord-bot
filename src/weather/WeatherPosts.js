@@ -72,8 +72,36 @@ const calendar = new Intl.DateTimeFormat('pl-PL', {
   day: 'numeric',
   month: 'long',
 });
+const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' });
+const localTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Warsaw',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 
-async function weatherAlertMessage(night, window) {
+/** New alerts wait for the configured morning time (default 10:30 Warsaw time): none overnight. */
+export const defaultAlertMinute = 10 * 60 + 30;
+const alertMinuteOf = (settings) =>
+  Number.isInteger(settings.alert_minute) ? settings.alert_minute : defaultAlertMinute;
+export function localMinutes(seconds) {
+  const [hours, minutes] = localTime
+    .format(new Date(seconds * 1000))
+    .split(':')
+    .map(Number);
+  return hours * 60 + minutes;
+}
+const today = (seconds) => localDay.format(new Date(seconds * 1000));
+
+function sitesLines(sites) {
+  if (!sites?.length) return [];
+  return [
+    'Stanowiska PTMA z oknem 4–5/5:',
+    ...sites.map(({ number, name, label, score }) => `${number}. ${name} · ${label} · ${score}/5`),
+  ];
+}
+
+async function weatherAlertMessage(night, window, sites = []) {
   const start = new Date(window.start * 1000);
   const end = new Date(window.end * 1000);
   const startDay = calendar.format(start);
@@ -81,7 +109,11 @@ async function weatherAlertMessage(night, window) {
   const range = `${startDay}, ${clock.format(start)} – ${startDay === endDay ? '' : `${endDay}, `}${clock.format(end)}`;
   const content = window.test
     ? `**Testowy alert pogodowy · ${night.place}**\n${range} · wylosowany fragment aktualnej prognozy (${window.length} godz.).`
-    : `**Prognoza zapowiada dobre warunki do obserwacji · ${night.place}**\n${range} · ${window.length} godz. z oceną 4–5/5.`;
+    : [
+        `**Prognoza zapowiada dobre warunki do obserwacji · ${night.place}**`,
+        `${range} · ${window.length} godz. z oceną 4–5/5.`,
+        ...sitesLines(sites),
+      ].join('\n');
   const payload = { content, allowed_mentions: { parse: [] }, embeds: [], attachments: [] };
   try {
     const name = 'okno-obserwacyjne.png';
@@ -214,6 +246,26 @@ export class WeatherPosts {
     }
   }
 
+  /** Map sites with a 4–5/5 window in the same night, for the alert text. */
+  async mapSites(night, now) {
+    if (!this.map) return [];
+    try {
+      const { data } = await this.map.overview(new Date(now * 1000), night.forecastFetchedAt);
+      if (data.sample || !(Math.abs(data.nightStart - night.start) < 3 * hour)) return [];
+      return data.sites
+        .filter(({ summary }) => summary?.type === 'window')
+        .map(({ number, name, summary }) => ({
+          number,
+          name,
+          label: summary.label,
+          score: summary.score,
+        }));
+    } catch (error) {
+      console.error('Observing map sites could not be added to the alert.', error.name);
+      return [];
+    }
+  }
+
   async alert(settings, state, night, now, save) {
     if (!settings.alerts) return;
     const current = state.alert?.night === night.start ? state.alert : null;
@@ -231,7 +283,10 @@ export class WeatherPosts {
     )
       return;
     if (!state.alert && state.alertedNight === night.start) return;
-    const { payload, files } = await weatherAlertMessage(night, window);
+    // Existing alerts may change or go away at any time; a new one is never posted before 10:30.
+    if (!state.alert && localMinutes(now) < alertMinuteOf(settings)) return;
+    const sites = settings.alert_sites === 0 ? [] : await this.mapSites(night, now);
+    const { payload, files } = await weatherAlertMessage(night, window, sites);
     const route = `channels/${settings.channel}/messages`;
     const details = {
       start: window.start,
@@ -293,7 +348,9 @@ export class WeatherPosts {
         if (night.forecastStale) return 'Aktualna prognoza jest niedostępna.';
         const window = testWeatherWindow(night, settings.duration);
         if (!window) return 'Prognoza nie zawiera godzin do użycia w alercie testowym.';
-        const { payload, files } = await weatherAlertMessage(night, window);
+        const now = Math.floor(date.getTime() / 1000);
+        const sites = settings.alert_sites === 0 ? [] : await this.mapSites(night, now);
+        const { payload, files } = await weatherAlertMessage(night, window, sites);
         const message = await this.discord.request(
           `channels/${settings.channel}/messages`,
           'POST',
@@ -347,12 +404,22 @@ export class WeatherPosts {
             save();
           }
           if (!settings.channel || !this.forecast) continue;
-          const config = [settings.channel, settings.alerts, settings.duration].join(':');
+          const config = [
+            settings.channel,
+            settings.alerts,
+            settings.duration,
+            alertMinuteOf(settings),
+            settings.alert_sites,
+          ].join(':');
           const cardDue =
             state.card?.channel !== settings.channel || !(state.cardUpdated + interval > now);
+          const alertDue =
+            settings.alerts &&
+            localMinutes(now) >= alertMinuteOf(settings) &&
+            state.alertCheckedDay !== today(now);
           if (
             state.config === config &&
-            ((!cardDue && state.nextUpdate > now) || state.retry > now)
+            ((!cardDue && !alertDue && state.nextUpdate > now) || state.retry > now)
           )
             continue;
           if (state.config !== config) state.nextUpdate = null;
@@ -373,6 +440,7 @@ export class WeatherPosts {
             save();
           }
           await this.alert(settings, state, night, now, save);
+          if (localMinutes(now) >= alertMinuteOf(settings)) state.alertCheckedDay = today(now);
           state.nextUpdate = now + interval;
           save();
         } catch (error) {

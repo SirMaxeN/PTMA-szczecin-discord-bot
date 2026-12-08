@@ -1,7 +1,7 @@
 import { ContentView } from '../views/ContentView.js';
 import { HelpView } from '../views/HelpView.js';
 import { CameraMonitorView } from '../views/CameraMonitorView.js';
-import { WeatherView, weatherDurations } from '../views/WeatherView.js';
+import { alertMinutes, WeatherView, weatherDurations } from '../views/WeatherView.js';
 import { observingMapSetup } from '../views/ObservingMapView.js';
 import { update, reply, defer, deferUpdate } from '../interactions/responses.js';
 
@@ -94,6 +94,14 @@ export class SetupCommand {
       const duration = Number(interaction.data.values?.[0]);
       if (!weatherDurations.includes(duration)) throw new Error('Nieprawidłowa długość okna.');
       this.database.configureWeatherPost(guild, { duration });
+    } else if (action === 'weather-alert-time') {
+      const minutes = Number(interaction.data.values?.[0]);
+      if (!alertMinutes.includes(minutes)) throw new Error('Nieprawidłowa godzina alertu.');
+      this.database.configureWeatherPost(guild, { alert_minute: minutes });
+    } else if (action === 'weather-sites-on' || action === 'weather-sites-off') {
+      this.database.configureWeatherPost(guild, {
+        alert_sites: action === 'weather-sites-on' ? 1 : 0,
+      });
     } else if (action === 'weather-alerts-on' || action === 'weather-alerts-off') {
       this.database.configureWeatherPost(guild, { alerts: action === 'weather-alerts-on' ? 1 : 0 });
     } else if (action === 'weather-off') {

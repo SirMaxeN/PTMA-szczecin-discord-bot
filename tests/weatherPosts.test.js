@@ -300,3 +300,51 @@ test('the continuous forecast uses one aligned set of labels and standalone lege
   assert.ok(sidebarBands.every(({ inkWidth }) => inkWidth > 0 && inkWidth <= 175));
   assert.equal(legends.readUInt32BE(16), 1080);
 });
+
+test('a new alert waits for the configured morning time and lists the map sites with a window', async () => {
+  const requests = [];
+  const discord = {
+    nonce: (_, key) => key,
+    async request(path, method, body) {
+      requests.push({ path, method, body });
+      return { id: 'alert' };
+    },
+  };
+  const job = new WeatherPosts(null, discord, null);
+  job.map = {
+    async overview() {
+      return {
+        data: {
+          nightStart: sample.start,
+          sites: [
+            {
+              number: 1,
+              name: 'Blankensee',
+              summary: { type: 'window', label: '16:00–19:00', score: 5 },
+            },
+            { number: 2, name: 'Rosow', summary: { type: 'score', label: '2/5', score: 2 } },
+          ],
+        },
+      };
+    },
+  };
+  const night = { ...sample, hours: sample.hours.map((slot) => ({ ...slot, score: 5 })) };
+  const settings = { guild: '1', channel: '2', alerts: 1, duration: 4, alert_minute: 630 };
+  const state = {};
+  // sample.start is 16:00 in Warsaw: 04:00 is overnight, 10:30 is the configured time.
+  await job.alert(settings, state, night, sample.start - 12 * hour, () => {});
+  assert.equal(requests.length, 0);
+  await job.alert(settings, state, night, sample.start - 5.5 * hour, () => {});
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].body.content, /1\. Blankensee · 16:00–19:00 · 5\/5/);
+  assert.doesNotMatch(requests[0].body.content, /Rosow/);
+  const quiet = {};
+  await job.alert(
+    { ...settings, alert_sites: 0 },
+    quiet,
+    night,
+    sample.start - 5.5 * hour,
+    () => {},
+  );
+  assert.doesNotMatch(requests[1].body.content, /Stanowiska PTMA/);
+});

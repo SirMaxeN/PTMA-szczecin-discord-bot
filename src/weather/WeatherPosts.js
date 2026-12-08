@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { renderSkyChartPng } from '../discord/messages/skyChart.js';
+import { renderAlertCardPng } from '../discord/messages/alertCard.js';
 import { skyForecastChartMessage, skyForecastMessage } from '../discord/messages/skyForecast.js';
 import { bestWindow, minimumGoodScore } from './nightForecast.js';
 import { forecastGuideRow } from '../discord/messages/forecastGuide.js';
@@ -101,30 +102,39 @@ function sitesLines(sites) {
   ];
 }
 
-async function weatherAlertMessage(night, window, sites = []) {
+export async function weatherAlertMessage(night, window, sites = []) {
   const start = new Date(window.start * 1000);
   const end = new Date(window.end * 1000);
   const startDay = calendar.format(start);
   const endDay = calendar.format(end);
   const range = `${startDay}, ${clock.format(start)} – ${startDay === endDay ? '' : `${endDay}, `}${clock.format(end)}`;
-  const content = window.test
-    ? `**Testowy alert pogodowy · ${night.place}**\n${range} · wylosowany fragment aktualnej prognozy (${window.length} godz.).`
-    : [
-        `**Prognoza zapowiada dobre warunki do obserwacji · ${night.place}**`,
-        `${range} · ${window.length} godz. z oceną 4–5/5.`,
-        ...sitesLines(sites),
-      ].join('\n');
-  const payload = { content, allowed_mentions: { parse: [] }, embeds: [], attachments: [] };
+  const title = window.test
+    ? `**Testowy alert pogodowy · ${night.place}**`
+    : `**Prognoza zapowiada dobre warunki do obserwacji · ${night.place}**`;
+  const detail = window.test
+    ? `${range} · wylosowany fragment aktualnej prognozy (${window.length} godz.).`
+    : `${range} · ${window.length} godz. z oceną 4–5/5.`;
+  const payload = {
+    content: [title, detail].join('\n'),
+    allowed_mentions: { parse: [] },
+    embeds: [],
+    attachments: [],
+  };
   try {
     const name = 'okno-obserwacyjne.png';
-    const data = await renderSkyChartPng(night, null, window);
+    const data = await renderAlertCardPng({ night, window, sites });
     payload.embeds = [{ image: { url: `attachment://${name}` } }];
     payload.attachments = [
-      { id: 0, filename: name, description: 'Godzinowa prognoza dla okna obserwacyjnego' },
+      {
+        id: 0,
+        filename: name,
+        description: 'Karta alertu: okno, widoczne obiekty i stanowiska PTMA',
+      },
     ];
     return { payload, files: [{ name, contentType: 'image/png', data }] };
   } catch (error) {
-    console.error('Weather alert chart could not be rendered.', error.name);
+    console.error('Weather alert card could not be rendered.', error.name);
+    payload.content = [title, detail, ...sitesLines(sites)].join('\n');
     return { payload, files: [] };
   }
 }

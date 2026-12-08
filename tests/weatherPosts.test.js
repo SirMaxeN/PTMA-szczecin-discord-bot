@@ -8,6 +8,7 @@ import { Commands } from '../src/discord/Commands.js';
 import { goodWeatherWindow, WeatherPosts } from '../src/weather/WeatherPosts.js';
 
 import { renderSkyChart, renderSkyTimelinePng } from '../src/discord/messages/skyChart.js';
+import { renderAlertCard } from '../src/discord/messages/alertCard.js';
 
 const sample = JSON.parse(
   readFileSync(new URL('./fixtures/sky-forecast-sample.json', import.meta.url)),
@@ -305,8 +306,8 @@ test('a new alert waits for the configured morning time and lists the map sites 
   const requests = [];
   const discord = {
     nonce: (_, key) => key,
-    async request(path, method, body) {
-      requests.push({ path, method, body });
+    async request(path, method, body, files) {
+      requests.push({ path, method, body, files });
       return { id: 'alert' };
     },
   };
@@ -336,8 +337,17 @@ test('a new alert waits for the configured morning time and lists the map sites 
   assert.equal(requests.length, 0);
   await job.alert(settings, state, night, sample.start - 5.5 * hour, () => {});
   assert.equal(requests.length, 1);
-  assert.match(requests[0].body.content, /1\. Blankensee · 16:00–19:00 · 5\/5/);
-  assert.doesNotMatch(requests[0].body.content, /Rosow/);
+  assert.equal(requests[0].files[0].contentType, 'image/png');
+  const window = { start: sample.start + hour, end: sample.start + 5 * hour, length: 4 };
+  const sites = await job.mapSites(night, sample.start);
+  assert.deepEqual(
+    sites.map(({ name }) => name),
+    ['Blankensee'],
+  );
+  const card = renderAlertCard({ night, window, sites });
+  assert.match(card, /Blankensee/);
+  assert.match(card, /Co będzie widać/);
+  assert.doesNotMatch(renderAlertCard({ night, window }), /Gdzie będzie ładnie/);
   const quiet = {};
   await job.alert(
     { ...settings, alert_sites: 0 },
@@ -346,5 +356,5 @@ test('a new alert waits for the configured morning time and lists the map sites 
     sample.start - 5.5 * hour,
     () => {},
   );
-  assert.doesNotMatch(requests[1].body.content, /Stanowiska PTMA/);
+  assert.equal(requests.length, 2);
 });

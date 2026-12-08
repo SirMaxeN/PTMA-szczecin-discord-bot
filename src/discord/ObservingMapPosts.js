@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { nightTitle } from './messages/observingMapCard.js';
 
 const interval = 3 * 3600000;
 const retryInterval = 15 * 60000;
@@ -21,16 +22,20 @@ export class ObservingMapPosts {
       if (!manual && !settings.enabled) return;
       const state = JSON.parse(settings.state);
       if (!manual && state.retryAt > +now) return;
+      // Follow the Szczecin forecast card: a new forecast there refreshes this card in the same run.
+      const weatherFetchedAt = this.weatherFetchedAt(guild);
+      const followsWeather = !(weatherFetchedAt > (state.weatherFetchedAt ?? 0));
       if (
         !manual &&
         state.activityButton &&
         state.channel === channel &&
-        state.publishedAt + interval > +now
+        state.publishedAt + interval > +now &&
+        followsWeather
       )
         return;
       state.retryAt = +now + retryInterval;
       this.database.saveMapPostState(guild, state);
-      const snapshot = await this.map.overview(now);
+      const snapshot = await this.map.overview(now, weatherFetchedAt);
       if (snapshot.data.sample || +now - snapshot.data.updated >= interval)
         return 'Dane regionalne są nieaktualne. Zachowano poprzednią kartę.';
       const current = this.database.mapPost(guild);
@@ -38,7 +43,7 @@ export class ObservingMapPosts {
         return 'Ustawienia zmieniły się podczas aktualizacji.';
       const route = `channels/${channel}/messages`;
       const payload = {
-        content: '**Nadchodząca noc · PTMA Szczecin**',
+        content: `**${nightTitle(snapshot.data)} · PTMA Szczecin**`,
         allowed_mentions: { parse: [] },
         embeds: [],
         attachments: [{ id: 0, filename, description: 'Karta nocy z ocenami stanowisk PTMA' }],
@@ -79,10 +84,21 @@ export class ObservingMapPosts {
         id,
         publishedAt: +now,
         activityButton: true,
+        weatherFetchedAt: weatherFetchedAt ?? null,
       });
       return 'Zaktualizowano kartę nocy.';
     } finally {
       this.database.release(lock, owner);
+    }
+  }
+
+  /** When the forecast shown on the Szczecin card was fetched, in milliseconds. */
+  weatherFetchedAt(guild) {
+    try {
+      const state = JSON.parse(this.database.weatherPost?.(guild)?.state ?? '{}');
+      return Number.isFinite(state.cardFetchedAt) ? state.cardFetchedAt : null;
+    } catch {
+      return null;
     }
   }
 

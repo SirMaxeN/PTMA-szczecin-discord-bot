@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { forecastCredits } from '../../weather/forecastCredits.js';
 import { bestWindow, MODELS } from '../../weather/nightForecast.js';
 import { windImpact } from '../../weather/surfaceWind.js';
+import { nightLabel, nightTiming } from '../../weather/nightLabel.js';
 
 const zone = 'Europe/Warsaw';
 const clock = new Intl.DateTimeFormat('pl-PL', {
@@ -340,7 +341,7 @@ function buildSkyChart(forecast, now, alert, duration = displayedHours, continuo
     ? `Fragment prognozy · ${dateLabel(firstSlot)} ${timeLabel(firstSlot)} – ${dateLabel(lastSlot)} ${timeLabel(lastSlot)}`
     : rolling
       ? `24 godziny od teraz · do ${dateLabel(lastSlot)} ${timeLabel(lastSlot)}`
-      : `24 godziny od zachodu · ${dateLabel(forecast.start)} ${timeLabel(forecast.start)} · Wschód ${timeLabel(forecast.end)}`;
+      : `Noc ${nightLabel(forecast.start, forecast.end)} · ${nightTiming(forecast.start, forecast.end, forecast.chartUpdatedAt ?? now?.getTime() ?? Date.now())} · zachód ${timeLabel(forecast.start)} · wschód ${timeLabel(forecast.end)}`;
   const bestRange = alert
     ? timeRange(alert.start, alert.end)
     : best
@@ -349,6 +350,14 @@ function buildSkyChart(forecast, now, alert, duration = displayedHours, continuo
           rolling ? best.end : Math.min(best.end, forecast.end),
         )
       : 'Brak dobrego okna';
+
+  // A poor night points to the next one, so the card and the map do not seem to disagree.
+  const next = !alert && !rolling && !best ? forecast.next : null;
+  const nextNightLine = next
+    ? next.best
+      ? `Kolejna noc: ${timeRange(next.best.start, next.best.end)} · ${next.best.score}/5`
+      : 'Kolejna noc: też bez okna'
+    : '';
 
   const label = (name, y, detail) =>
     text(32, y, name, { size: 15, weight: 700 }) +
@@ -701,7 +710,7 @@ function buildSkyChart(forecast, now, alert, duration = displayedHours, continuo
     ${rectangle(plotRight - 228, 24, 228, 90, '#15332d', 11)}
     ${text(plotRight - 212, 51, windowTitle, { size: 12, weight: 700, fill: palette.accent })}
     ${text(plotRight - 212, 82, bestRange, { size: best ? 25 : 19, weight: 700 })}
-    ${best ? text(plotRight - 212, 103, alert ? `${best.length} godz.` : `Ocena ${best.score}/5`, { size: 12, fill: palette.accent }) : ''}
+    ${best ? text(plotRight - 212, 103, alert ? `${best.length} godz.` : `Ocena ${best.score}/5`, { size: 12, fill: palette.accent }) : nextNightLine ? text(plotRight - 212, 103, nextNightLine, { size: 12, fill: palette.accent }) : ''}
     ${timestamps ? text(32, 127, timestamps, { size: 13, fill: palette.muted }) : ''}
     ${forecast.sample ? text(32, 140, 'Dane przykładowe · nie jest to aktualna prognoza', { size: 13, fill: palette.muted }) : ''}
     ${rectangle(plotLeft, 252, chartPlotRight - plotLeft, 88, palette.panel, 8)}

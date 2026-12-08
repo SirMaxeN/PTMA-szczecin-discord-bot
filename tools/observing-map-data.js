@@ -148,14 +148,12 @@ class SampleForecast extends SkyForecast {
   }
 }
 
+/** The same night as the Szczecin forecast card: the one in progress until sunrise, then the next one. */
 export async function upcomingNight(source, clock) {
   const data = await source.load();
-  const inProgress = selectNight(data.forecast, clock);
-  const sunset = data.forecast.daily.sunset.find((time) => time >= clock.getTime() / 1000);
   const start =
-    inProgress && calendar.format(inProgress.start * 1000) === calendar.format(clock)
-      ? inProgress.start
-      : sunset;
+    selectNight(data.forecast, clock)?.start ??
+    data.forecast.daily.sunset.find((time) => time >= clock.getTime() / 1000);
   if (!Number.isFinite(start))
     throw new Error('Regional forecast does not cover the coming night.');
   return source.build(data, new Date((start + 1) * 1000));
@@ -260,6 +258,9 @@ export async function mapSample(directory, clock, days = 16, loadSources = null)
         : clock.getTime(),
       sample: !loadSources,
       night: `${displayDate.format(central.start * 1000)} – ${displayDate.format(central.end * 1000)}`,
+      nightStart: central.start,
+      nightEnd: central.end,
+      clock: clock.getTime(),
       sites: sites.map((site, index) => ({
         ...site,
         number: index + 1,

@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { renderSkyChartPng } from '../discord/messages/skyChart.js';
 import { skyForecastChartMessage, skyForecastMessage } from '../discord/messages/skyForecast.js';
-import { minimumGoodScore } from './nightForecast.js';
+import { bestWindow, minimumGoodScore } from './nightForecast.js';
 import { forecastGuideRow } from '../discord/messages/forecastGuide.js';
 
 const hour = 3600;
@@ -110,7 +110,25 @@ export class WeatherPosts {
     }
   }
 
+  /** Adds the next night's best window when this night has none, for the card's summary box. */
+  async withNextNight(night) {
+    if (!this.forecast || !Number.isFinite(night.nextSunset) || bestWindow(night.hours))
+      return night;
+    try {
+      const next = await this.forecast.night(new Date((night.nextSunset + 60) * 1000));
+      if (next.forecastStale || next.start !== night.nextSunset) return night;
+      const hours = next.hours.filter(
+        (slot) => slot.time >= next.start && slot.time + hour <= next.end,
+      );
+      return { ...night, next: { start: next.start, end: next.end, best: bestWindow(hours) } };
+    } catch (error) {
+      console.error('Next night forecast could not be added.', error.name);
+      return night;
+    }
+  }
+
   async card(settings, state, night, slot, { editOnly = false } = {}) {
+    night = await this.withNextNight(night);
     const fallback = skyForecastMessage(night);
     const { flags, ...text } = fallback;
     let payload = { ...text, embeds: [], attachments: [] };

@@ -41,7 +41,7 @@ export class ObservingMapService {
     });
   }
 
-  async regionalSources(regions) {
+  async regionalSources(regions, notBefore = null) {
     const url = new URL('https://api.open-meteo.com/v1/forecast');
     url.search = new URLSearchParams({
       latitude: regions.map(({ lat }) => lat.toFixed(4)).join(','),
@@ -53,7 +53,11 @@ export class ObservingMapService {
       timeformat: 'unixtime',
       timezone: 'Europe/Warsaw',
     });
-    const rows = await this.forecast.json(url.href, url.href);
+    // Never older than the Szczecin card's forecast, so both cards come from the same refresh.
+    const cacheMinutes = Number.isFinite(notBefore)
+      ? Math.min(this.forecast.cacheMinutes, Math.max(1, (Date.now() - notBefore) / 60000))
+      : this.forecast.cacheMinutes;
+    const rows = await this.forecast.json(url.href, url.href, cacheMinutes);
     const fetched = this.database.weatherCache(url.href)?.fetched;
     if (
       !Number.isFinite(fetched) ||
@@ -69,9 +73,10 @@ export class ObservingMapService {
     );
   }
 
-  async overview(now = new Date()) {
-    if (this.current?.retryAt > Date.now()) return this.current;
-    this.pending ??= this.create(now)
+  async overview(now = new Date(), notBefore = null) {
+    const behind = Number.isFinite(notBefore) && !(this.current?.data.updated >= notBefore);
+    if (this.current?.retryAt > Date.now() && !behind) return this.current;
+    this.pending ??= this.create(now, notBefore)
       .catch((error) => {
         if (!this.current) throw error;
         this.current.retryAt = Date.now() + 15 * 60000;
@@ -83,12 +88,12 @@ export class ObservingMapService {
     return this.pending;
   }
 
-  async create(now) {
+  async create(now, notBefore = null) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     // Missing catalog is a configuration error. Do not query providers without approved sites.
     await access(new URL('ptma-sites.kml', this.directory));
     const { data, sources } = await mapSample(this.directory, now, horizon, (regions) =>
-      this.regionalSources(regions),
+      this.regionalSources(regions, notBefore),
     );
     const stale = Date.now() - data.updated >= this.forecast.cacheMinutes * 60000;
     if (stale && this.current) {

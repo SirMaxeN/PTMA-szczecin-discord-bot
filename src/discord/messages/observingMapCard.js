@@ -1,3 +1,4 @@
+import { nightLabel, nightTiming } from '../../weather/nightLabel.js';
 import { PNG } from 'pngjs';
 import { rasterizeSkyChart } from './skyChart.js';
 
@@ -162,6 +163,19 @@ function mapCities(places, project, plot, reserved, sites) {
   return labels.join('');
 }
 
+/** "Noc 8/9 grudnia", the same night as the Szczecin forecast card. */
+export function nightTitle(data) {
+  return Number.isFinite(data.nightStart)
+    ? `Noc ${nightLabel(data.nightStart, data.nightEnd)}`
+    : 'Nadchodząca noc';
+}
+
+function nightSubtitle(data) {
+  if (!Number.isFinite(data.nightStart)) return `${data.night} · czas lokalny`;
+  const timing = nightTiming(data.nightStart, data.nightEnd, data.clock ?? Date.now());
+  return `${timing[0].toUpperCase()}${timing.slice(1)} · czas lokalny`;
+}
+
 export async function renderObservingMapCard(data, light = null, streets = null) {
   const contentTop = 117;
   const rowTop = 171;
@@ -246,8 +260,8 @@ export async function renderObservingMapCard(data, light = null, streets = null)
     ${rect(0, 0, width, height, background)}
     <g font-family="Liberation Sans">
       ${label(28, 33, 'PTMA SZCZECIN', 16, accent, 700)}
-      ${label(28, 77, 'Nadchodząca noc', 43, ink, 700)}
-      ${label(30, 103, data.night + ' · czas lokalny', 21, muted)}
+      ${label(28, 77, nightTitle(data), 43, ink, 700)}
+      ${label(30, 103, nightSubtitle(data), 21, muted)}
       ${label(1252, 67, data.sample ? 'Pogoda testowa' : 'Open-Meteo · ' + new Intl.DateTimeFormat('pl-PL', { timeZone: 'Europe/Warsaw', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(data.updated), 20, muted, 400, 'end')}
       ${rect(28, contentTop, 680, contentBottom - contentTop, panel, 14)}
       ${label(49, 153, 'Mapa stanowisk i obszarów', 23, ink, 700)}

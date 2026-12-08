@@ -1,5 +1,6 @@
 import { forecastCredits } from '../../weather/forecastCredits.js';
 import { bestWindow } from '../../weather/nightForecast.js';
+import { nightLabel } from '../../weather/nightLabel.js';
 
 const zone = { timeZone: 'Europe/Warsaw' };
 const hour = (time) =>
@@ -30,7 +31,7 @@ export function skyForecastMessage(night) {
     content: [
       rolling
         ? `**Niebo · ${night.place} · 24 h od teraz**`
-        : `**Niebo · ${night.place} · 24 h od zachodu ${date(night.start)} ${hour(night.start)}**`,
+        : `**Niebo · ${night.place} · noc ${nightLabel(night.start, night.end)}**`,
       rolling
         ? `${date(night.chartStart)} ${hour(night.chartStart)} – ${date(night.until)} ${hour(night.until)}`
         : `Zachód ${hour(night.start)} · wschód ${hour(night.end)}${night.nextSunset ? ` · kolejny zachód ${hour(night.nextSunset)}` : ''} · Księżyc ${Math.round(night.moon * 100)}%`,
@@ -40,7 +41,13 @@ export function skyForecastMessage(night) {
       '```',
       ...(best
         ? [`Najlepiej: **${hour(best.start)}-${hour(best.end)}** (ocena ${best.score}/5).`]
-        : []),
+        : night.next
+          ? [
+              night.next.best
+                ? `Tej nocy brak dobrego okna. Kolejna noc ${nightLabel(night.next.start, night.next.end)}: **${hour(night.next.best.start)}-${hour(night.next.best.end)}** (ocena ${night.next.best.score}/5).`
+                : `Tej nocy brak dobrego okna, kolejnej (${nightLabel(night.next.start, night.next.end)}) też.`,
+            ]
+          : []),
       'Ocena: 5 doskonale · 4 akceptowalnie · 3 mogą być trudności · 2 na własne ryzyko · 1 beznadzieja. N/Ś/W — chmury niskie/średnie/wysokie; wysokie (cirrus) obniżają ocenę o połowę słabiej. See — seeing 1–5. Ks% — oświetlona część tarczy, nie jasność. Opad — szansa opadu. „?” — źródła się różnią. ☀️ — dzień.',
       creditLine(night),
     ].join('\n'),
@@ -60,7 +67,12 @@ export function skyForecastChartMessage(night, image, fallback) {
   const { credits } = forecastCredits(night);
   const links = credits.map(({ label, url }) => `[${label}](<${url}>)`);
   return {
-    content: [`**Niebo · ${night.place}**`, `-# ${links.join(' · ')}`].join('\n'),
+    content: [
+      night.chartStart != null
+        ? `**Niebo · ${night.place}**`
+        : `**Niebo · ${night.place} · noc ${nightLabel(night.start, night.end)}**`,
+      `-# ${links.join(' · ')}`,
+    ].join('\n'),
     embeds: [],
     attachments: [{ id: 0, filename: name, description: 'Godzinowa prognoza obserwacyjna' }],
     allowed_mentions: { parse: [] },

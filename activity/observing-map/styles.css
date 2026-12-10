@@ -353,6 +353,13 @@ input {
   border-radius: 5px;
   padding: 3px 6px;
 }
+.score-chip.daylight-chip {
+  color: #ffdb83;
+  background: #43536a;
+  min-width: 22px;
+  text-align: center;
+  line-height: 1.15;
+}
 .area-score-label {
   display: grid;
   place-items: center;

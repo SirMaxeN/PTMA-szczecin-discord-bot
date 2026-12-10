@@ -26,7 +26,7 @@ export class Database {
       CREATE TABLE IF NOT EXISTS message_locations(guild TEXT,post TEXT,channel TEXT,message TEXT,PRIMARY KEY(guild,post));
     `);
     this.db.exec(`
-      CREATE TABLE IF NOT EXISTS camera_settings(guild TEXT PRIMARY KEY,channel TEXT,interval INTEGER NOT NULL DEFAULT 360);
+      CREATE TABLE IF NOT EXISTS camera_settings(guild TEXT PRIMARY KEY,channel TEXT,interval INTEGER NOT NULL DEFAULT 360,outage_minutes INTEGER NOT NULL DEFAULT 30);
       CREATE TABLE IF NOT EXISTS weather_posts(
         guild TEXT PRIMARY KEY, channel TEXT, alerts INTEGER NOT NULL DEFAULT 1,
         duration INTEGER NOT NULL DEFAULT 4,
@@ -44,6 +44,24 @@ export class Database {
       );
       CREATE TABLE IF NOT EXISTS camera_status(guild TEXT,camera TEXT,state TEXT,since TEXT,checked TEXT,next_check INTEGER,reason TEXT,channel TEXT,message TEXT,dismissed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(guild,camera));
     `);
+    const hasCameraOutageMinutes = () =>
+      this.db
+        .prepare('PRAGMA table_info(camera_settings)')
+        .all()
+        .some(({ name }) => name === 'outage_minutes');
+    if (!hasCameraOutageMinutes()) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        if (!hasCameraOutageMinutes())
+          this.db.exec(
+            'ALTER TABLE camera_settings ADD COLUMN outage_minutes INTEGER NOT NULL DEFAULT 30',
+          );
+        this.db.exec('COMMIT');
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+    }
     if (
       !this.db
         .prepare('PRAGMA table_info(settings)')
@@ -304,11 +322,15 @@ export class Database {
       .run(key, Date.now(), body);
   }
   static cameraIntervals = [15, 30, 60, 120, 180, 360, 720];
+  static cameraOutageMinutes = Array.from({ length: 11 }, (_, i) => 10 + i * 5);
   cameraSettings(guild) {
     return (
-      this.db.prepare('SELECT channel,interval FROM camera_settings WHERE guild=?').get(guild) || {
+      this.db
+        .prepare('SELECT channel,interval,outage_minutes FROM camera_settings WHERE guild=?')
+        .get(guild) || {
         channel: null,
         interval: 360,
+        outage_minutes: 30,
       }
     );
   }
@@ -333,6 +355,20 @@ export class Database {
       )
       .run(guild, interval);
     this.db.prepare('UPDATE camera_status SET next_check=NULL WHERE guild=?').run(guild);
+  }
+  setCameraOutageMinutes(guild, minutes) {
+    if (!Database.cameraOutageMinutes.includes(minutes))
+      throw new Error('Nieprawidłowy próg alertu AllSky.');
+    this.db
+      .prepare(
+        'INSERT INTO camera_settings(guild,outage_minutes) VALUES(?,?) ON CONFLICT(guild) DO UPDATE SET outage_minutes=excluded.outage_minutes',
+      )
+      .run(guild, minutes);
+    this.db
+      .prepare(
+        "UPDATE camera_status SET next_check=NULL WHERE guild=? AND state='down' AND message IS NULL AND dismissed=0",
+      )
+      .run(guild);
   }
   cameraStatuses(guild) {
     return this.db.prepare('SELECT * FROM camera_status WHERE guild=?').all(guild);

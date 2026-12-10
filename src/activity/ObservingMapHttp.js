@@ -91,7 +91,9 @@ export class ObservingMapHttp {
           .update(JSON.stringify(sqmReadings))
           .digest('hex')
           .slice(0, 16);
-        return query.get('since') === String(data.updated) && query.get('sqm') === sqmVersion
+        return query.get('since') === String(data.updated) &&
+          query.get('clock') === String(data.clock) &&
+          query.get('sqm') === sqmVersion
           ? send(204, json)
           : send(200, json, JSON.stringify({ ...data, sqmReadings, sqmVersion }));
       }

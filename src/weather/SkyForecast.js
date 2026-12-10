@@ -110,7 +110,14 @@ export class SkyForecast {
     }
   }
 
-  meteoblueSource() {
+  cachedJson(key, cacheMinutes = this.cacheMinutes) {
+    const row = this.database.weatherCache(key);
+    if (!row || Date.now() - row.fetched >= Math.max(720, 2 * cacheMinutes) * minute)
+      throw new Error('Cached weather data unavailable.');
+    return JSON.parse(row.body);
+  }
+
+  async meteoblueSource(cacheOnly = false) {
     const { key, packages, cacheMinutes } = this.meteoblue;
     const query = new URLSearchParams({
       lat: this.latitude.toFixed(4),
@@ -120,8 +127,10 @@ export class SkyForecast {
       tz: 'UTC',
     });
     const base = `${METEOBLUE}${packages}?${query}`;
-    return this.json(base, `${base}&apikey=${encodeURIComponent(key)}`, cacheMinutes).then(
-      parseMeteoblue,
+    return parseMeteoblue(
+      cacheOnly
+        ? this.cachedJson(base, cacheMinutes)
+        : await this.json(base, `${base}&apikey=${encodeURIComponent(key)}`, cacheMinutes),
     );
   }
 
@@ -143,7 +152,7 @@ export class SkyForecast {
     return this.database.weatherCache(this.forecastUrl())?.fetched;
   }
 
-  async load() {
+  async load(cacheOnly = false) {
     const forecastUrl = this.forecastUrl();
     const astroUrl = `${SEVEN_TIMER}?${new URLSearchParams({
       lon: this.longitude.toFixed(2),
@@ -155,14 +164,14 @@ export class SkyForecast {
     })}`;
     // The full URL is the cache key, so a changed query never reuses old data.
     let refreshed = false;
+    const read = async (url, minutes, onRefresh) =>
+      cacheOnly ? this.cachedJson(url, minutes) : this.json(url, url, minutes, onRefresh);
     const [forecast, astro, meteoblue] = await Promise.all([
-      this.json(forecastUrl, forecastUrl, this.cacheMinutes, () => {
+      read(forecastUrl, this.cacheMinutes, () => {
         refreshed = true;
       }),
-      this.optional(() =>
-        this.json(astroUrl, astroUrl, Math.max(seeingMinutes, this.cacheMinutes)),
-      ),
-      this.meteoblue ? this.optional(() => this.meteoblueSource()) : null,
+      this.optional(() => read(astroUrl, Math.max(seeingMinutes, this.cacheMinutes))),
+      this.meteoblue ? this.optional(() => this.meteoblueSource(cacheOnly)) : null,
     ]);
     // Multi-model daily values arrive per model; any model's sunrise/sunset will do.
     const pick = (name) =>
@@ -196,6 +205,10 @@ export class SkyForecast {
 
   async night(now = new Date()) {
     return this.build(await this.load(), now);
+  }
+
+  async cachedNight(now) {
+    return this.build(await this.load(true), now);
   }
 
   async views(now = new Date()) {

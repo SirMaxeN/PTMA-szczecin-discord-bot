@@ -251,6 +251,62 @@ test('setup enables a weather channel and the persistent job edits one silent ca
   assert.deepEqual(synced.alert, productionAlert);
 });
 
+test('the public chart edits from cached weather on the hour and hides its marker at sunrise', async (t) => {
+  const database = new Database(':memory:');
+  t.after(() => database.close());
+  database.configureWeatherPost('1', { channel: '2', alerts: 0 });
+  const start = sample.start;
+  const sunrise = start + 2 * hour + 300;
+  const night = { ...sample, end: sunrise, nextSunset: null, forecastFetchedAt: start * 1000 };
+  const next = {
+    ...night,
+    start: start + 24 * hour,
+    end: sunrise + 24 * hour,
+    until: sample.until + 24 * hour,
+    hours: sample.hours.map((slot) => ({ ...slot, time: slot.time + 24 * hour })),
+  };
+  let fetches = 0;
+  const cachedCalls = [];
+  const discordCalls = [];
+  const forecast = {
+    async night() {
+      fetches++;
+      return night;
+    },
+    async cachedNight(clock) {
+      cachedCalls.push(+clock / 1000);
+      return +clock / 1000 >= sunrise ? next : night;
+    },
+  };
+  const discord = {
+    nonce: () => 'forecast',
+    async request(path, method, _payload, files) {
+      discordCalls.push({ path, method, png: files[0].data });
+      return { id: 'existing' };
+    },
+  };
+  const job = new WeatherPosts(database, discord, forecast);
+  const at = Math.floor(start / hour) * hour + hour;
+  await job.run(date(start));
+  await job.run(date(at));
+  await job.run(date(at + 60));
+  assert.equal(JSON.parse(database.weatherPost('1').state).cardMarker, at);
+  await job.run(date(sunrise));
+  assert.equal(JSON.parse(database.weatherPost('1').state).cardMarker, null);
+  assert.equal(fetches, 1);
+  assert.deepEqual(cachedCalls, [at, sunrise]);
+  assert.deepEqual(
+    discordCalls.map(({ path, method }) => [path, method]),
+    [
+      ['channels/2/messages', 'POST'],
+      ['channels/2/messages/existing', 'PATCH'],
+      ['channels/2/messages/existing', 'PATCH'],
+    ],
+  );
+  assert.notDeepEqual(discordCalls[0].png, discordCalls[1].png);
+  assert.doesNotMatch(renderSkyChart(next, date(sunrise)), /Bieżąca godzina/);
+});
+
 test('the alert chart draws two hours of context and highlights the selected interval', () => {
   const start = sample.start + 7 * hour;
   const end = start + 4 * hour;

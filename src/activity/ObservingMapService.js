@@ -8,6 +8,7 @@ import { readLightOverlay } from '../../tools/observing-map-light.js';
 import { readStreetMap } from '../../tools/observing-map-streets.js';
 
 const refreshInterval = 3 * 3600000;
+const hour = 3600000;
 const horizon = 14;
 
 class RegionalSource extends SkyForecast {
@@ -41,7 +42,7 @@ export class ObservingMapService {
     });
   }
 
-  async regionalSources(regions, notBefore = null) {
+  async regionalSources(regions, notBefore = null, cacheOnly = false) {
     const url = new URL('https://api.open-meteo.com/v1/forecast');
     url.search = new URLSearchParams({
       latitude: regions.map(({ lat }) => lat.toFixed(4)).join(','),
@@ -57,7 +58,9 @@ export class ObservingMapService {
     const cacheMinutes = Number.isFinite(notBefore)
       ? Math.min(this.forecast.cacheMinutes, Math.max(1, (Date.now() - notBefore) / 60000))
       : this.forecast.cacheMinutes;
-    const rows = await this.forecast.json(url.href, url.href, cacheMinutes);
+    const rows = cacheOnly
+      ? this.forecast.cachedJson(url.href, this.forecast.cacheMinutes)
+      : await this.forecast.json(url.href, url.href, cacheMinutes);
     const fetched = this.database.weatherCache(url.href)?.fetched;
     if (
       !Number.isFinite(fetched) ||
@@ -73,14 +76,20 @@ export class ObservingMapService {
     );
   }
 
-  async overview(now = new Date(), notBefore = null) {
+  async overview(now = new Date(), notBefore = null, cacheOnly = false) {
     const behind = Number.isFinite(notBefore) && !(this.current?.data.updated >= notBefore);
-    if (this.current?.retryAt > Date.now() && !behind) return this.current;
-    this.pending ??= this.create(now, notBefore)
+    const current = this.current;
+    const sameHour = Math.floor(current?.data.clock / hour) === Math.floor(+now / hour);
+    const crossedSunrise =
+      current?.data.clock < current?.data.nightEnd * 1000 && +now >= current?.data.nightEnd * 1000;
+    const waiting = current?.retryAt > Date.now() && !behind;
+    if (waiting && sameHour && !crossedSunrise) return current;
+    this.pending ??= this.create(now, notBefore, cacheOnly || waiting)
       .catch((error) => {
         if (!this.current) throw error;
         this.current.retryAt = Date.now() + 15 * 60000;
-        return this.current;
+        if (sameHour && !crossedSunrise) return this.current;
+        throw error;
       })
       .finally(() => {
         this.pending = null;
@@ -88,23 +97,20 @@ export class ObservingMapService {
     return this.pending;
   }
 
-  async create(now, notBefore = null) {
+  async create(now, notBefore = null, cacheOnly = false) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     // Missing catalog is a configuration error. Do not query providers without approved sites.
     await access(new URL('ptma-sites.kml', this.directory));
     const { data, sources } = await mapSample(this.directory, now, horizon, (regions) =>
-      this.regionalSources(regions, notBefore),
+      this.regionalSources(regions, notBefore, cacheOnly),
     );
-    const stale = Date.now() - data.updated >= this.forecast.cacheMinutes * 60000;
-    if (stale && this.current) {
-      this.current.retryAt = Date.now() + 15 * 60000;
-      return this.current;
-    }
     this.light ??= await readLightOverlay(this.directory).catch(() => null);
     const streets = await readStreetMap(this.directory, data.sites, data.center).catch(() => null);
     const png = await renderObservingMapCard(data, this.light, streets);
     this.current = {
-      retryAt: Math.max(Date.now() + 15 * 60000, data.updated + refreshInterval),
+      retryAt: cacheOnly
+        ? (this.current?.retryAt ?? data.updated + refreshInterval)
+        : Math.max(Date.now() + 15 * 60000, data.updated + refreshInterval),
       data: {
         ...data,
         sqm: Boolean(this.sqm),

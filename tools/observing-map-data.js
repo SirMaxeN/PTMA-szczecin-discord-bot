@@ -156,7 +156,9 @@ export async function upcomingNight(source, clock) {
     data.forecast.daily.sunset.find((time) => time >= clock.getTime() / 1000);
   if (!Number.isFinite(start))
     throw new Error('Regional forecast does not cover the coming night.');
-  return source.build(data, new Date((start + 1) * 1000));
+  const night = source.build(data, new Date((start + 1) * 1000));
+  const previousSunrise = data.forecast.daily.sunrise?.findLast((time) => time <= start);
+  return { ...night, previousSunrise };
 }
 
 export const towns = [
@@ -176,20 +178,25 @@ export const towns = [
 
 export const scoreColors = ['#43536a', '#b74958', '#d97565', '#edbf69', '#85cf83', '#b6ee9b'];
 
-export function nightSummary(night) {
+export function nightSummary(night, clock) {
+  const now = +clock / 1000;
+  if (now >= night.end) return { type: 'daylight', score: null, label: 'Po wschodzie' };
   const hours = night.hours.filter(
-    ({ time, score }) => time >= night.start && time + hour <= night.end && Number.isFinite(score),
+    ({ time }) => time >= night.start && time < night.end && time + hour > now,
   );
-  const best = bestWindow(hours);
+  const best = bestWindow(hours.filter(({ time }) => time + hour <= night.end));
   if (best)
     return {
       type: 'window',
       score: best.score,
       label: `${displayTime.format(best.start * 1000)}–${displayTime.format(best.end * 1000)}`,
     };
-  const score = hours.length
-    ? Math.round(hours.reduce((sum, item) => sum + item.score, 0) / hours.length)
+  const rated = hours.filter(({ score }) => Number.isFinite(score));
+  const score = rated.length
+    ? Math.round(rated.reduce((sum, item) => sum + item.score, 0) / rated.length)
     : null;
+  if (score === null && now < night.start && now >= night.previousSunrise)
+    return { type: 'daylight', score: null, label: 'Dzień · brak prognozy na noc' };
   return { type: 'score', score, label: score !== null ? `${score}/5` : 'Brak danych' };
 }
 
@@ -214,16 +221,21 @@ export async function mapSample(directory, clock, days = 16, loadSources = null)
     ? await loadSources(detail, days)
     : new Map(detail.map((region) => [region.id, new SampleForecast(region, clock, days)]));
   const defaultRegionId = detail.find((region) => region.name === 'Szczecin').id;
+  const central = await upcomingNight(sources.get(defaultRegionId), clock);
+  // Use one observing date for the whole map, even when local sunrises differ.
+  const reference = new Date((central.start + 1) * 1000);
   const nights = new Map(
     await Promise.all(
-      [...sources].map(async ([id, source]) => [id, await upcomingNight(source, clock)]),
+      [...sources].map(async ([id, source]) => [
+        id,
+        id === defaultRegionId ? central : await upcomingNight(source, reference),
+      ]),
     ),
   );
-  const central = nights.get(defaultRegionId);
   const start = Math.ceil(central.start / hour) * hour;
   const length = Math.floor((central.end - start) / hour);
   const times = Array.from({ length }, (_, index) => (start + index * hour) * 1000);
-  const summaries = new Map([...nights].map(([id, night]) => [id, nightSummary(night)]));
+  const summaries = new Map([...nights].map(([id, night]) => [id, nightSummary(night, clock)]));
   const regions = detail.map((region) => {
     const byTime = new Map(nights.get(region.id).hours.map((slot) => [slot.time * 1000, slot]));
     return {

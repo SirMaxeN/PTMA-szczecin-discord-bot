@@ -1,4 +1,5 @@
 import { reply } from '../interactions/responses.js';
+import { Database } from '../../storage/Database.js';
 
 const intervalLabels = new Map([
   [15, 'co 15 minut'],
@@ -27,6 +28,8 @@ export class CameraMonitorView {
       if (!detailed) return `• ${camera.name}: ${status.state === 'up' ? '✅' : '❌'}`;
       const checked = `ostatnio <t:${unix(status.checked)}:R>`;
       if (status.state === 'up') return `• ${camera.name}: ✅ działa (${checked})`;
+      if (!status.message && !status.dismissed)
+        return `• ${camera.name}: ⏳ przerwa od <t:${unix(status.since)}:t>, trwa sprawdzanie (${checked})`;
       return `• ${camera.name}: ❌ nie działa od <t:${unix(status.since)}:f>, ${checked}${status.reason ? ` — ${status.reason}` : ''}`;
     };
     const compose = (list) =>
@@ -34,10 +37,11 @@ export class CameraMonitorView {
         '**Forum Bot · AllSky**',
         `Kanał komunikatów: ${settings.channel ? `<#${settings.channel}>` : 'nie wybrano — kontrola wyłączona'}`,
         `Sprawdzanie: **${intervalLabels.get(settings.interval)}** (Europe/Warsaw, o pełnych godzinach).`,
+        `Alert po **${settings.outage_minutes} min** od wykrycia przerwy.`,
         cameras.length
           ? list
           : 'Brak kamer z adresem kontrolnym (`checkUrl`) w konfiguracji serwera.',
-        'Gdy kamera nie działa, bot publikuje komunikat na wybranym kanale i sprawdza ją co 15 minut. Po powrocie obrazu usuwa komunikat. Pojedynczy błąd jest ponawiany po 30 sekundach, zanim bot uzna awarię.',
+        'Pierwszy błąd jest sprawdzany ponownie po 30 sekundach. Do czasu alertu bot sprawdza kamerę co 5 minut, a po wysłaniu alertu co 15 minut. Powrót obrazu zeruje licznik i usuwa istniejący alert.',
       ].join('\n');
     // Discord messages hold at most 2000 characters; shorten long camera lists.
     let content = compose(cameras.map((camera) => describe(camera, true)).join('\n'));
@@ -80,6 +84,21 @@ export class CameraMonitorView {
               label: label[0].toUpperCase() + label.slice(1),
               value: String(value),
               default: value === settings.interval,
+            })),
+          },
+        ],
+      },
+      {
+        type: 1,
+        components: [
+          {
+            type: 3,
+            custom_id: `setup:${user}:allsky-outage-minutes`,
+            placeholder: 'Po jakim czasie wysłać alert',
+            options: Database.cameraOutageMinutes.map((minutes) => ({
+              label: `${minutes} min`,
+              value: String(minutes),
+              default: minutes === settings.outage_minutes,
             })),
           },
         ],

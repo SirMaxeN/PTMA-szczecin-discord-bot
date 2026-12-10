@@ -100,7 +100,7 @@ function line(x1, y1, x2, y2, stroke = palette.line, strokeWidth = 1) {
   return `<path d="M ${x1} ${y1} L ${x2} ${y2}" stroke="${stroke}" stroke-width="${strokeWidth}" />`;
 }
 
-function sunIcon(x, y, scale = 1) {
+export function sunIcon(x, y, scale = 1) {
   return `<g transform="translate(${x} ${y}) scale(${scale})" role="img" aria-label="Dzień">
     <circle r="4.25" fill="#ffdb83" />
     <path d="M 0 -7 V -10 M 0 7 V 10 M -7 0 H -10 M 7 0 H 10

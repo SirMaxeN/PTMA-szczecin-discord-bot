@@ -40,6 +40,12 @@ export class SetupCommand {
       this.database.setCameraInterval(guild, Number(value));
       return update(render());
     }
+    if (action === 'allsky-outage-minutes') {
+      const value = interaction.data.values?.[0];
+      if (!/^\d+$/.test(value || '')) throw new Error('Nieprawidłowy próg alertu AllSky.');
+      this.database.setCameraOutageMinutes(guild, Number(value));
+      return update(render());
+    }
     if (!this.cameraMonitor) throw new Error('Kontrola kamery nie jest dostępna.');
     if (action === 'allsky-channel')
       return defer(async () => {

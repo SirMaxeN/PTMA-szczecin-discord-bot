@@ -6,6 +6,7 @@ const minute = 60000;
 // While a camera is down it is checked this often, so the notice disappears soon
 // after the stream returns regardless of the configured interval.
 const outageInterval = 15;
+const confirmationInterval = 5 * minute;
 
 /** Minutes since local midnight in the bot's time zone. */
 function minuteOfDay(now) {
@@ -31,9 +32,8 @@ export function nextCheck(now, interval) {
 
 /**
  * Checks configured cameras on a schedule. A camera is reported as down only after
- * two failed probes separated by a short pause, which filters single network
- * glitches. The outage notice is posted once, refreshed on later checks and
- * deleted as soon as the camera works again.
+ * a configurable delay from the first check that fails twice. The notice is
+ * refreshed on later checks and deleted as soon as a probe succeeds.
  */
 export class CameraMonitor {
   constructor(database, discord, catalog, options = {}) {
@@ -86,6 +86,8 @@ export class CameraMonitor {
       for (const status of this.database.cameraStatuses(guild)) {
         await this.remove(status);
         this.database.saveCameraStatus(guild, status.camera, {
+          state: null,
+          since: null,
           channel: null,
           message: null,
           dismissed: false,
@@ -117,10 +119,10 @@ export class CameraMonitor {
   }
 
   async check(guild, camera, now) {
-    const settings = this.database.cameraSettings(guild);
     const previous = this.database.cameraStatus(guild, camera.id) || {};
     const result = await this.confirmedProbe(camera.checkUrl);
-    const checked = new Date().toISOString();
+    const settings = this.database.cameraSettings(guild);
+    const checked = now.toISOString();
     if (result.ok) {
       await this.remove(previous);
       this.database.saveCameraStatus(guild, camera.id, {
@@ -135,14 +137,17 @@ export class CameraMonitor {
       });
       return { camera, ok: true };
     }
-    const since = previous.state === 'down' ? previous.since : checked;
+    const previousFailure = Date.parse(previous.since);
+    const since = previous.state === 'down' && previousFailure <= +now ? previous.since : checked;
+    const alertAt = Date.parse(since) + settings.outage_minutes * minute;
+    const pending = !previous.message && !previous.dismissed && +now < alertAt;
     let { channel, message, dismissed } = previous;
     if (channel && channel !== settings.channel) {
       await this.remove(previous);
       channel = message = null;
       dismissed = false;
     }
-    if (settings.channel && !dismissed) {
+    if (settings.channel && !dismissed && !pending) {
       const body = cameraOutage(camera, since, checked);
       if (message) {
         try {
@@ -167,7 +172,9 @@ export class CameraMonitor {
       state: 'down',
       since,
       checked,
-      next_check: nextCheck(now, outageInterval),
+      next_check: pending
+        ? Math.min(+now + confirmationInterval, alertAt)
+        : nextCheck(now, outageInterval),
       reason: result.reason,
       channel,
       message,

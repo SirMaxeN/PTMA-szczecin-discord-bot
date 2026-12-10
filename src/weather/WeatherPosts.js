@@ -8,6 +8,8 @@ import { forecastGuideRow } from '../discord/messages/forecastGuide.js';
 const hour = 3600;
 const interval = 3 * hour;
 const silent = 4096;
+const hourStart = (seconds) => Math.floor(seconds / hour) * hour;
+const cardMarker = (now, start, end) => (now >= start && now < end ? hourStart(now) : null);
 const clock = new Intl.DateTimeFormat('pl-PL', {
   timeZone: 'Europe/Warsaw',
   hour: '2-digit',
@@ -153,12 +155,13 @@ export class WeatherPosts {
   }
 
   /** Adds the next night's best window when this night has none, for the card's summary box. */
-  async withNextNight(night) {
+  async withNextNight(night, cacheOnly) {
     if (!this.forecast || !Number.isFinite(night.nextSunset) || bestWindow(night.hours))
       return night;
     try {
-      const next = await this.forecast.night(new Date((night.nextSunset + 60) * 1000));
-      if (next.forecastStale || next.start !== night.nextSunset) return night;
+      const date = new Date((night.nextSunset + 60) * 1000);
+      const next = await (cacheOnly ? this.forecast.cachedNight(date) : this.forecast.night(date));
+      if ((!cacheOnly && next.forecastStale) || next.start !== night.nextSunset) return night;
       const hours = next.hours.filter(
         (slot) => slot.time >= next.start && slot.time + hour <= next.end,
       );
@@ -169,14 +172,20 @@ export class WeatherPosts {
     }
   }
 
-  async card(settings, state, night, slot, { editOnly = false } = {}) {
-    night = await this.withNextNight(night);
+  async card(
+    settings,
+    state,
+    night,
+    slot,
+    { editOnly = false, date = new Date(), cacheOnly = false } = {},
+  ) {
+    night = await this.withNextNight(night, cacheOnly);
     const fallback = skyForecastMessage(night);
     const { flags, ...text } = fallback;
     let payload = { ...text, embeds: [], attachments: [] };
     let files = [];
     try {
-      const chart = await renderSkyChartPng(night, null);
+      const chart = await renderSkyChartPng({ ...night, chartUpdatedAt: +date }, date);
       const message = skyForecastChartMessage(night, chart, fallback);
       const { files: attachments, fallback: _, ...body } = message;
       payload = body;
@@ -209,10 +218,19 @@ export class WeatherPosts {
       forecastGuideRow,
     ];
     const route = `channels/${settings.channel}/messages`;
+    const record = () => {
+      state.cardFetchedAt = night.forecastFetchedAt;
+      state.cardChartStart = hourStart(night.chartStart ?? night.start);
+      state.cardChartEnd = hourStart(night.until ?? night.start + 24 * hour);
+      state.cardSunrise = night.end;
+      const now = +date / 1000;
+      state.cardRenderedAt = now;
+      state.cardMarker = cardMarker(now, state.cardChartStart, state.cardChartEnd);
+    };
     if (state.card?.channel === settings.channel) {
       try {
         await this.discord.request(`${route}/${state.card.id}`, 'PATCH', payload, files);
-        state.cardFetchedAt = night.forecastFetchedAt;
+        record();
         return;
       } catch (error) {
         if (error.status !== 404 || error.code !== 10008) throw error;
@@ -232,7 +250,7 @@ export class WeatherPosts {
     );
     if (state.card && state.card.channel !== settings.channel) state.oldCard = state.card;
     state.card = { channel: settings.channel, id: created.id };
-    state.cardFetchedAt = night.forecastFetchedAt;
+    record();
   }
 
   async syncCard(guild, night) {
@@ -379,7 +397,7 @@ export class WeatherPosts {
       const night = await this.forecast.night(date);
       if (night.forecastStale)
         return 'Źródło pogody jest niedostępne. Zachowano poprzednią prognozę.';
-      await this.card(settings, state, night, Math.floor(now / interval));
+      await this.card(settings, state, night, Math.floor(now / interval), { date });
       state.cardUpdated = now;
       save();
       return 'Zaktualizowano post z prognozą.';
@@ -396,6 +414,7 @@ export class WeatherPosts {
       const now = Math.floor(date.getTime() / 1000);
       const slot = Math.floor(now / interval);
       let forecast;
+      let cachedForecast;
       for (const settings of this.database.weatherPosts()) {
         const state = JSON.parse(settings.state);
         const save = () => this.database.saveWeatherPostState(settings.guild, state);
@@ -427,11 +446,29 @@ export class WeatherPosts {
             settings.alerts &&
             localMinutes(now) >= alertMinuteOf(settings) &&
             state.alertCheckedDay !== today(now);
-          if (
+          const clockDue =
+            state.card?.channel === settings.channel &&
+            this.forecast.cachedNight &&
+            (state.cardMarker !== cardMarker(now, state.cardChartStart, state.cardChartEnd) ||
+              (state.cardRenderedAt < state.cardSunrise && now >= state.cardSunrise));
+          const waiting =
             state.config === config &&
-            ((!cardDue && !alertDue && state.nextUpdate > now) || state.retry > now)
-          )
+            ((!cardDue && !alertDue && state.nextUpdate > now) || state.retry > now);
+          if (waiting) {
+            if (clockDue && !(state.cardClockRetry > now)) {
+              state.cardClockRetry = now + 15 * 60;
+              save();
+              cachedForecast ??= this.forecast.cachedNight(date);
+              await this.card(settings, state, await cachedForecast, slot, {
+                editOnly: true,
+                date,
+                cacheOnly: true,
+              });
+              state.cardClockRetry = null;
+              save();
+            }
             continue;
+          }
           if (state.config !== config) state.nextUpdate = null;
           state.config = config;
           state.retry = now + 15 * 60;
@@ -439,9 +476,9 @@ export class WeatherPosts {
           forecast ??= this.forecast.night(date);
           const night = await forecast;
           if (night.forecastStale) continue;
-          if (cardDue) {
-            await this.card(settings, state, night, slot);
-            state.cardUpdated = now;
+          if (cardDue || clockDue) {
+            await this.card(settings, state, night, slot, { editOnly: !cardDue, date });
+            if (cardDue) state.cardUpdated = now;
             save();
           }
           if (state.oldCard) {

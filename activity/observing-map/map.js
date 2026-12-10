@@ -404,13 +404,21 @@ async function openMap() {
           ? 'Zagęszczona siatka wokół Szczecina'
           : 'Obszar prognozy regionalnej';
   function badge(summary) {
+    if (summary.type === 'daylight') {
+      const chip = node('span', 'score-chip daylight-chip', '☀');
+      chip.title = summary.label;
+      chip.setAttribute('role', 'img');
+      chip.setAttribute('aria-label', summary.label);
+      return chip;
+    }
     const chip = node('span', 'score-chip', summary.label);
     chip.style.setProperty('--score-color', color(summary));
     chip.classList.toggle('low-contrast', !summary.score || summary.score === 1);
     return chip;
   }
   function updateAreaBadge(region, marker) {
-    const width = Math.max(34, region.summary.label.length * 7 + 12);
+    const width =
+      region.summary.type === 'daylight' ? 34 : Math.max(34, region.summary.label.length * 7 + 12);
     marker.setIcon(
       L.divIcon({
         className: 'area-score-label',
@@ -466,16 +474,21 @@ async function openMap() {
     get('selection-kind').textContent = site ? 'Stanowisko PTMA' : 'Obszar prognozy';
     get('selected-name').textContent = name();
     get('selected-source').textContent = regionLabel();
-    get('selected-summary').replaceChildren(
-      badge(summary),
-      node(
-        'span',
-        'muted',
-        summary.type === 'window'
-          ? 'Najlepsze okno nadchodzącej nocy'
-          : 'Średnia ocena nadchodzącej nocy',
-      ),
-    );
+    const selectedSummary = get('selected-summary');
+    selectedSummary.replaceChildren(badge(summary));
+    if (summary.type === 'daylight') {
+      selectedSummary.append(node('span', 'muted', summary.label));
+    } else if (Number.isFinite(summary.score)) {
+      selectedSummary.append(
+        node(
+          'span',
+          'muted',
+          summary.type === 'window'
+            ? 'Najlepsze dostępne okno'
+            : 'Średnia ocena pozostałych godzin nocy',
+        ),
+      );
+    }
     showBrightness(site ?? region);
     get('open-forecast').textContent = `Pokaż pogodę · ${data.days} dni`;
     directions.hidden = !site;
@@ -663,7 +676,11 @@ async function openMap() {
       if (document.hidden || checking) return;
       checking = true;
       try {
-        const query = new URLSearchParams({ since: data.updated, sqm: data.sqmVersion ?? '' });
+        const query = new URLSearchParams({
+          since: data.updated,
+          clock: data.clock,
+          sqm: data.sqmVersion ?? '',
+        });
         const response = await fetch(asset(`map.json?${query}`));
         if (!response.ok || response.status === 204) return;
         const next = await response.json();
@@ -673,7 +690,7 @@ async function openMap() {
           showBrightness(selectedSite ?? selectedRegion);
         }
         if (
-          next.updated <= data.updated ||
+          (next.updated <= data.updated && next.clock <= data.clock) ||
           !next.times.length ||
           next.regions.length !== regions.size ||
           next.sites.length !== data.sites.length ||
@@ -682,7 +699,12 @@ async function openMap() {
         )
           return;
         const stamp = data.times[Number(hour.value)];
-        Object.assign(data, { updated: next.updated, night: next.night, times: next.times });
+        Object.assign(data, {
+          updated: next.updated,
+          clock: next.clock,
+          night: next.night,
+          times: next.times,
+        });
         for (const { id, summary, cloudLayers, rain } of next.regions) {
           const region = regions.get(id);
           Object.assign(region, { summary, cloudLayers, rain });
@@ -706,7 +728,14 @@ async function openMap() {
         checking = false;
       }
     }
-    setInterval(checkForWeatherUpdate, 5 * 60000);
+    const checkInterval = 5 * 60000;
+    setTimeout(
+      () => {
+        void checkForWeatherUpdate();
+        setInterval(checkForWeatherUpdate, checkInterval);
+      },
+      checkInterval - (Date.now() % checkInterval),
+    );
     document.addEventListener('visibilitychange', checkForWeatherUpdate);
   }
 

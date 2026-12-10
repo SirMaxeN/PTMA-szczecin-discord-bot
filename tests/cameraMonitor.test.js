@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Database } from '../src/storage/Database.js';
 import { CameraCatalog } from '../src/activity/CameraCatalog.js';
 import { CameraMonitor, nextCheck } from '../src/cameras/CameraMonitor.js';
@@ -46,6 +47,28 @@ function setup(t, results) {
 
 const down = { ok: false, reason: 'playlist HTTP 404' };
 const at = (iso) => new Date(iso);
+const outageStart = +at('2026-12-01T10:00:00Z');
+const after = (minutes) => new Date(outageStart + minutes * 60000);
+
+test('existing camera settings retain the channel and cadence and default to a 30-minute threshold', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'camera-migration-'));
+  const file = join(dir, 'test.sqlite');
+  const legacy = new DatabaseSync(file);
+  legacy.exec(`
+    CREATE TABLE camera_settings(guild TEXT PRIMARY KEY,channel TEXT,interval INTEGER NOT NULL DEFAULT 360);
+    INSERT INTO camera_settings VALUES('guild','alerts',60);
+  `);
+  legacy.close();
+  const db = new Database(file);
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  assert.deepEqual(
+    { ...db.cameraSettings('guild') },
+    { channel: 'alerts', interval: 60, outage_minutes: 30 },
+  );
+});
 
 test('next checks align to local times, e.g. four times a day', () => {
   // 01:20 UTC is 02:20 in Warsaw in winter; the next 6-hour slot is 06:00 local.
@@ -70,9 +93,14 @@ test('a single failed probe is retried and does not post an outage', async (t) =
 });
 
 test('outage posts one notice, refreshes it and deletes it on recovery', async (t) => {
-  const { db, discord, monitor } = setup(t, [down, down, down, down]);
+  const { db, discord, monitor } = setup(t, Array(16).fill(down));
   db.setCameraChannel('g', 'alerts');
-  await monitor.run(at('2026-12-01T10:00:00Z'));
+  for (let minutes = 0; minutes < 30; minutes += 5) {
+    await monitor.run(after(minutes));
+    assert.equal(discord.messages.size, 0);
+    assert.equal(db.cameraStatus('g', 'allsky').next_check, +after(minutes + 5));
+  }
+  await monitor.run(after(30));
   assert.equal(discord.messages.size, 1);
   const [notice] = discord.messages.values();
   assert.equal(notice.channel_id, 'alerts');
@@ -82,27 +110,55 @@ test('outage posts one notice, refreshes it and deletes it on recovery', async (
   assert.equal(status.state, 'down');
   assert.equal(status.message, notice.id);
   // While down the camera is rechecked every 15 minutes, not after 6 hours.
-  assert.equal(new Date(status.next_check).toISOString(), '2026-12-01T10:15:00.000Z');
-  await monitor.run(at('2026-12-01T10:05:00Z'));
+  assert.equal(status.next_check, +after(45));
+  await monitor.run(after(40));
   assert.equal(discord.calls.filter((call) => call.method === 'PATCH').length, 0);
-  await monitor.run(at('2026-12-01T10:15:00Z'));
+  await monitor.run(after(45));
   assert.equal(discord.messages.size, 1);
   assert.equal(discord.calls.filter((call) => call.method === 'PATCH').length, 1);
   assert.equal(db.cameraStatus('g', 'allsky').since, status.since);
-  await monitor.run(at('2026-12-01T10:30:00Z'));
+  await monitor.run(after(60));
   assert.equal(discord.messages.size, 0);
   const recovered = db.cameraStatus('g', 'allsky');
   assert.equal(recovered.state, 'up');
   assert.equal(recovered.message, null);
-  assert.equal(new Date(recovered.next_check).toISOString(), '2026-12-01T11:00:00.000Z');
+  assert.equal(new Date(recovered.next_check).toISOString(), '2026-12-01T17:00:00.000Z');
+});
+
+test('a short reset clears the pending outage; a later outage starts a new countdown', async (t) => {
+  const { db, discord, monitor } = setup(t, [
+    down,
+    down,
+    { ok: true },
+    down,
+    down,
+    down,
+    down,
+    down,
+    down,
+  ]);
+  db.setCameraChannel('g', 'alerts');
+  db.setCameraOutageMinutes('g', 10);
+  await monitor.run(after(0));
+  await monitor.run(after(5));
+  assert.equal(db.cameraStatus('g', 'allsky').state, 'up');
+  assert.equal(discord.messages.size, 0);
+  for (const minutes of [15, 20]) {
+    await monitor.checkNow('g', after(minutes));
+    assert.equal(discord.messages.size, 0);
+  }
+  assert.equal(db.cameraStatus('g', 'allsky').since, after(15).toISOString());
+  await monitor.run(after(25));
+  assert.equal(discord.messages.size, 1);
 });
 
 test('a notice removed by hand is not posted again during the same outage', async (t) => {
-  const { db, discord, monitor } = setup(t, [down, down, down, down]);
+  const { db, discord, monitor } = setup(t, Array(8).fill(down));
   db.setCameraChannel('g', 'alerts');
-  await monitor.run(at('2026-12-01T10:00:00Z'));
+  db.setCameraOutageMinutes('g', 10);
+  for (const minutes of [0, 5, 10]) await monitor.run(after(minutes));
   discord.messages.clear();
-  await monitor.run(at('2026-12-01T10:15:00Z'));
+  await monitor.run(after(15));
   assert.equal(discord.messages.size, 0);
   assert.equal(db.cameraStatus('g', 'allsky').dismissed, 1);
   // Recovery resets the flag, so the next outage is announced again.
@@ -111,12 +167,13 @@ test('a notice removed by hand is not posted again during the same outage', asyn
 });
 
 test('changing the channel moves an active notice and disabling removes it', async (t) => {
-  const { db, discord, monitor } = setup(t, [down, down, down, down]);
+  const { db, discord, monitor } = setup(t, Array(8).fill(down));
   db.setCameraChannel('g', 'old');
-  await monitor.run(at('2026-12-01T10:00:00Z'));
+  db.setCameraOutageMinutes('g', 10);
+  for (const minutes of [0, 5, 10]) await monitor.run(after(minutes));
   db.setCameraChannel('g', 'new');
   // The channel change resets the schedule, so the next minute checks again.
-  await monitor.run(at('2026-12-01T10:01:00Z'));
+  await monitor.run(after(11));
   assert.deepEqual(
     [...discord.messages.values()].map((message) => message.channel_id),
     ['new'],
@@ -124,6 +181,7 @@ test('changing the channel moves an active notice and disabling removes it', asy
   await monitor.disable('g');
   assert.equal(discord.messages.size, 0);
   assert.equal(db.cameraSettings('g').channel, null);
+  assert.equal(db.cameraStatus('g', 'allsky').since, null);
   assert.equal(db.cameraGuilds().length, 0);
 });
 
@@ -233,6 +291,11 @@ test('setup shows the AllSky section and saves its settings', async (t) => {
   const panel = await click('allsky');
   assert.match(panel.data.content, /co 6 godzin \(4 razy dziennie\)/);
   assert.match(panel.data.content, /kontrola wyłączona/);
+  assert.match(panel.data.content, /Alert po \*\*30 min\*\*/);
+  const threshold = await click('allsky-outage-minutes', ['60']);
+  assert.equal(threshold.type, 7);
+  assert.equal(db.cameraSettings('1').outage_minutes, 60);
+  assert.throws(() => db.setCameraOutageMinutes('1', 65), /próg alertu/);
   const saved = await click('allsky-interval', ['120']);
   assert.equal(saved.type, 7);
   assert.equal(db.cameraSettings('1').interval, 120);

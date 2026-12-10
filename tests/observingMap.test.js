@@ -8,6 +8,7 @@ import { ActivityHttp } from '../src/activity/ActivityHttp.js';
 import { ObservingBasemap } from '../src/activity/ObservingBasemap.js';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { nightSummary } from '../tools/observing-map-data.js';
 import {
   containsLocation,
   forecastGrid,
@@ -35,6 +36,46 @@ test('the 75 km cells cover the 300 km disk and a point selects its own cell', (
     assert.ok(containsLocation(nearestRegion(location, cells).geometry, location));
   }
   assert.equal(nearestRegion(toLocation([304, 0]), cells), null);
+});
+
+test('map colors switch to the next window or the remaining score after expiry', () => {
+  const start = Date.parse('2026-12-08T22:00:00+01:00');
+  const hour = 3600;
+  const clock = (offset) => new Date(start + offset * 1000);
+  const night = {
+    start: start / 1000,
+    end: start / 1000 + 7 * hour,
+    hours: [5, 5, 2, 4, 4, 1, 1].map((score, i) => ({ time: start / 1000 + i * hour, score })),
+  };
+  assert.equal(nightSummary(night, clock(2 * hour - 1)).label, '23:00–00:00');
+  assert.deepEqual(nightSummary(night, clock(2 * hour)), {
+    type: 'window',
+    label: '01:00–03:00',
+    score: 4,
+  });
+  assert.deepEqual(nightSummary(night, clock(5 * hour)), {
+    type: 'score',
+    label: '1/5',
+    score: 1,
+  });
+  assert.deepEqual(nightSummary(night, clock(7 * hour)), {
+    type: 'daylight',
+    score: null,
+    label: 'Po wschodzie',
+  });
+  const nearSunrise = {
+    ...night,
+    end: night.end + 300,
+    hours: [...night.hours, { time: night.end, score: 5 }],
+  };
+  assert.deepEqual(nightSummary(nearSunrise, clock(7 * hour)), {
+    type: 'score',
+    score: 5,
+    label: '5/5',
+  });
+  const missingNextNight = { ...night, hours: [], previousSunrise: night.start - hour };
+  assert.equal(nightSummary(missingNextNight, clock(-30 * 60)).type, 'daylight');
+  assert.equal(nightSummary(missingNextNight, clock(0)).label, 'Brak danych');
 });
 
 test('DarkSkySites preloads unique points once and serves them from SQLite without the key', async () => {
@@ -110,6 +151,7 @@ test('map setup inherits the weather channel and the publisher edits one product
   const database = new Database(':memory:');
   const guild = '123';
   const calls = [];
+  const cacheModes = [];
   let timestamp = 0;
   const discord = {
     nonce: () => 'map-post',
@@ -119,10 +161,10 @@ test('map setup inherits the weather channel and the publisher edits one product
     },
   };
   const map = {
-    overview: async () => ({
-      data: { updated: timestamp, sample: false },
-      png: Buffer.from('png'),
-    }),
+    async overview(_now, _weatherFetchedAt, cacheOnly) {
+      cacheModes.push(cacheOnly);
+      return { data: { updated: timestamp, sample: false }, png: Buffer.from('png') };
+    },
   };
   const publisher = new ObservingMapPosts(database, discord, map);
   const command = new Commands(database, {}, discord, guild, null, null, undefined, publisher);
@@ -147,20 +189,23 @@ test('map setup inherits the weather channel and the publisher edits one product
     assert.deepEqual(calls[0].payload.allowed_mentions, { parse: [] });
     const button = calls[0].payload.components[0].components[0];
     assert.equal(button.custom_id, 'observing-map:open');
+    assert.equal(button.label, 'Otwórz interaktywną mapę obserwacyjną');
     assert.equal(button.style, 1);
     assert.equal(button.url, undefined);
     await publisher.run(new Date(timestamp + 60000));
     assert.equal(calls.length, 1);
+    await publisher.run(new Date(3600000));
+    assert.equal(calls[1].method, 'PATCH');
+    assert.deepEqual(cacheModes, [false, true]);
     timestamp = 3 * 3600000;
     await publisher.run(new Date(timestamp));
-    assert.equal(calls[1].method, 'PATCH');
-    assert.equal(calls[1].route, 'channels/456/messages/98');
-    await publisher.run(new Date(2 * timestamp));
-    assert.equal(calls.length, 2);
+    assert.equal(calls[2].method, 'PATCH');
+    assert.equal(calls[2].route, 'channels/456/messages/98');
+    assert.deepEqual(cacheModes, [false, true, false]);
     await command.handle(interaction('map-off'));
     timestamp *= 2;
     await publisher.run(new Date(timestamp));
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
   } finally {
     database.close();
   }

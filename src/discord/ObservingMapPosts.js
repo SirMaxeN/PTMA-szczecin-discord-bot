@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { nightTitle } from './messages/observingMapCard.js';
 
 const interval = 3 * 3600000;
+const hour = 3600000;
 const retryInterval = 15 * 60000;
 const filename = 'karta-nocy.png';
 export const openObservingMap = 'observing-map:open';
@@ -25,18 +26,31 @@ export class ObservingMapPosts {
       // Follow the Szczecin forecast card: a new forecast there refreshes this card in the same run.
       const weatherFetchedAt = this.weatherFetchedAt(guild);
       const followsWeather = !(weatherFetchedAt > (state.weatherFetchedAt ?? 0));
+      const forecastCheckedAt = state.forecastCheckedAt ?? state.publishedAt;
+      const forecastDue =
+        !state.id ||
+        state.channel !== channel ||
+        !(forecastCheckedAt + interval > +now) ||
+        !followsWeather;
+      const crossedSunrise =
+        state.publishedAt < state.nightEnd * 1000 && +now >= state.nightEnd * 1000;
       if (
         !manual &&
         state.activityButton &&
         state.channel === channel &&
-        state.publishedAt + interval > +now &&
-        followsWeather
+        !forecastDue &&
+        Math.floor(state.publishedAt / hour) === Math.floor(+now / hour) &&
+        !crossedSunrise
       )
         return;
       state.retryAt = +now + retryInterval;
       this.database.saveMapPostState(guild, state);
-      const snapshot = await this.map.overview(now, weatherFetchedAt);
-      if (snapshot.data.sample || +now - snapshot.data.updated >= interval)
+      const cacheOnly = !manual && !forecastDue;
+      const snapshot = await this.map.overview(now, weatherFetchedAt, cacheOnly);
+      if (
+        snapshot.data.sample ||
+        ((!state.id || state.channel !== channel) && +now - snapshot.data.updated >= interval)
+      )
         return 'Dane regionalne są nieaktualne. Zachowano poprzednią kartę.';
       const current = this.database.mapPost(guild);
       if ((!manual && !current.enabled) || channel !== (current.channel ?? current.forecastChannel))
@@ -51,7 +65,12 @@ export class ObservingMapPosts {
           {
             type: 1,
             components: [
-              { type: 2, style: 1, label: 'Otwórz mapę obserwacyjną', custom_id: openObservingMap },
+              {
+                type: 2,
+                style: 1,
+                label: 'Otwórz interaktywną mapę obserwacyjną',
+                custom_id: openObservingMap,
+              },
             ],
           },
         ],
@@ -83,8 +102,10 @@ export class ObservingMapPosts {
         channel,
         id,
         publishedAt: +now,
+        forecastCheckedAt: cacheOnly ? forecastCheckedAt : +now,
         activityButton: true,
         weatherFetchedAt: weatherFetchedAt ?? null,
+        nightEnd: snapshot.data.nightEnd,
       });
       return 'Zaktualizowano kartę nocy.';
     } finally {

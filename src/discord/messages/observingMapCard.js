@@ -1,6 +1,6 @@
 import { nightLabel, nightTiming } from '../../weather/nightLabel.js';
 import { PNG } from 'pngjs';
-import { rasterizeSkyChart } from './skyChart.js';
+import { rasterizeSkyChart, sunIcon } from './skyChart.js';
 
 const width = 1280;
 const background = '#0c1323';
@@ -244,7 +244,9 @@ export async function renderObservingMapCard(data, light = null, streets = null)
         label(752, y + 31, site.number, 16, numberInk, 700, 'middle') +
         label(776, y + 32, site.name, site.name.length > 27 ? 19 : 23, ink, 700) +
         (best ? rect(1094, y + 8, 141, 33, '#19372f', 6) : '') +
-        label(1164, y + 32, site.summary.label, 22, best ? scoreColor : ink, 700, 'middle')
+        (site.summary.type === 'daylight'
+          ? sunIcon(1164, y + 25)
+          : label(1164, y + 32, site.summary.label, 22, best ? scoreColor : ink, 700, 'middle'))
       );
     })
     .join('');
@@ -289,7 +291,8 @@ export async function renderObservingMapCard(data, light = null, streets = null)
             ].join('')
           : ''
       }
-      ${label(29, contentBottom + 57, 'Godziny · najlepsze okno (4–5/5)     /     Ocena · średnia z nocy', 19, muted)}
+      ${label(29, contentBottom + 57, 'Godziny · najlepsze dostępne okno (4–5/5)     /     Ocena · średnia z pozostałych godzin nocy', 19, muted)}
+      ${data.sites.some(({ summary }) => summary.type === 'daylight') ? sunIcon(1010, contentBottom + 50, 0.8) + label(1028, contentBottom + 57, 'Po lokalnym wschodzie', 18, muted) : ''}
       ${label(29, contentBottom + 83, (data.sample ? '' : 'Open-Meteo · CC BY 4.0 · ') + (streets ? 'OpenFreeMap · © OpenMapTiles · © OpenStreetMap · ' : '') + 'Natural Earth' + (light ? ' · ' + light.credit : ''), 15, muted)}
     </g>
   </svg>`);
